@@ -1,4 +1,4 @@
-import sendmailv3 from './sendMailv3.js';
+import { deliverMail } from './sendMailv3.js';
 import { randomUUID } from 'node:crypto';
 import { appName, mailTemplate, replaceMailVaribles } from '../../Utils.js';
 import {
@@ -56,13 +56,15 @@ async function ensureUsableExpiry(document, now) {
 }
 
 export function createRemindDocument({
-  sendmail = sendmailv3,
+  sendmail = deliverMail,
   now = () => new Date(),
   createIdempotencyKey = randomUUID,
   deliveryCollection,
   reserveDelivery = reserveReminderDelivery,
   markDelivery = markReminderDelivered,
   releaseDelivery = releaseReminderDelivery,
+  buildUrl = buildSigningUrl,
+  documentSenderName = () => '',
 } = {}) {
   return async function remindDocument(request) {
     const params = request.params || {};
@@ -99,6 +101,7 @@ export function createRemindDocument({
     const tenantData = extUserData?.TenantId || {};
     const senderName =
       normalizeSenderName(document.get('FivaSenderName')) ||
+      normalizeSenderName(documentSenderName(document)) ||
       process.env.SMTP_FROM_NAME || actingUser.get('Name') || actingUser.get('username') || appName;
     const senderEmail = actingUser.get('Email') || actingUser.get('email') || '';
     const usableExpiry = await ensureUsableExpiry(document, now());
@@ -149,7 +152,7 @@ export function createRemindDocument({
         skipped += 1;
         continue;
       }
-      const signingUrl = buildSigningUrl(hostUrl, document.id, signer);
+      const signingUrl = buildUrl(hostUrl, document.id, signer);
       const variables = {
         document_title: document.get('Name'),
         note: document.get('Note') || '',

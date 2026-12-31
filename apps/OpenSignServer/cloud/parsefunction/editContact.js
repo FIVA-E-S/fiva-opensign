@@ -1,3 +1,5 @@
+import { createGuestUser } from './guestUser.js';
+
 export default async function editContact(request) {
   const { contactId, name, email, phone, tenantId } = request.params;
   const company = request.params?.company;
@@ -42,23 +44,17 @@ export default async function editContact(request) {
         objectId: tenantId,
       });
       try {
-        const _users = Parse.Object.extend('User');
-        const _user = new _users();
-        _user.set('name', name);
-        _user.set('username', email?.toLowerCase()?.replace(/\s/g, ''));
-        _user.set('email', email?.toLowerCase()?.replace(/\s/g, ''));
-        _user.set('password', email?.toLowerCase()?.replace(/\s/g, ''));
-        if (phone) {
-          _user.set('phone', phone);
-        }
-
-        const user = await _user.save();
+        const user = await createGuestUser({
+          name,
+          email: email?.toLowerCase()?.replace(/\s/g, ''),
+          phone,
+        });
         if (user) {
           contactQuery.set('CreatedBy', createdBy);
           contactQuery.set('UserId', user);
           const acl = new Parse.ACL();
-          acl.setReadAccess(user.id, true);
-          acl.setWriteAccess(user.id, true);
+          acl.setReadAccess(user.objectId, true);
+          acl.setWriteAccess(user.objectId, true);
           acl.setReadAccess(createdBy.objectId, true);
           acl.setWriteAccess(createdBy.objectId, true);
           contactQuery.setACL(acl);

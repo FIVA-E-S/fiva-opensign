@@ -1,3 +1,15 @@
+import { findAdministrator } from './requestAccess.js';
+
+const ASSIGNABLE_ROLES = ['OrgAdmin', 'Editor', 'User'];
+
+async function hasPlatformAccount(userId, email) {
+  const byUser = new Parse.Query('contracts_Users');
+  byUser.equalTo('UserId', { __type: 'Pointer', className: '_User', objectId: userId });
+  const byEmail = new Parse.Query('contracts_Users');
+  byEmail.equalTo('Email', email);
+  return Boolean(await Parse.Query.or(byUser, byEmail).first({ useMasterKey: true }));
+}
+
 export default async function addUser(request) {
   const { phone, name, password, organization, team, tenantId, timezone, role } = request.params;
   const email = request.params?.email?.toLowerCase()?.replace(/\s/g, '');
@@ -6,6 +18,9 @@ export default async function addUser(request) {
   }
   const currentUser = { __type: 'Pointer', className: '_User', objectId: request.user.id };
   if (name && email && password && organization && team && role && tenantId) {
+    if (!ASSIGNABLE_ROLES.includes(role) || !(await findAdministrator(request.user, tenantId))) {
+      throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'unauthorized.');
+    }
     try {
       const extUser = new Parse.Object('contracts_Users');
       extUser.set('Name', name);
@@ -55,7 +70,7 @@ export default async function addUser(request) {
           _user.set('phone', phone);
         }
 
-        const user = await _user.save();
+        const user = await _user.save(null, { useMasterKey: true });
         if (user) {
           extUser.set('CreatedBy', currentUser);
 
@@ -66,7 +81,7 @@ export default async function addUser(request) {
           acl.setReadAccess(request.user.id, true);
           acl.setWriteAccess(request.user.id, true);
           extUser.setACL(acl);
-          const extUserRes = await extUser.save();
+          const extUserRes = await extUser.save(null, { useMasterKey: true });
 
           const parseData = JSON.parse(JSON.stringify(extUserRes));
           return parseData;
@@ -77,6 +92,9 @@ export default async function addUser(request) {
           const userQuery = new Parse.Query(Parse.User);
           userQuery.equalTo('email', email);
           const userRes = await userQuery.first({ useMasterKey: true });
+          if (await hasPlatformAccount(userRes.id, email)) {
+            throw new Parse.Error(Parse.Error.DUPLICATE_VALUE, 'User already exists.');
+          }
           userRes.setPassword(password);
           await userRes.save(null, { useMasterKey: true });
           extUser.set('CreatedBy', currentUser);
@@ -88,7 +106,7 @@ export default async function addUser(request) {
           acl.setWriteAccess(request.user.id, true);
 
           extUser.setACL(acl);
-          const res = await extUser.save();
+          const res = await extUser.save(null, { useMasterKey: true });
 
           const parseData = JSON.parse(JSON.stringify(res));
           return parseData;

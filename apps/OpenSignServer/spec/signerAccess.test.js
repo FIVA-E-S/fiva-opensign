@@ -1,0 +1,464 @@
+/* eslint-disable no-await-in-loop */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+process.env.MASTER_KEY = 'test-master-key';
+
+const { createAuthLoginAsMail } = await import('../cloud/parsefunction/AuthLoginAsMail.js');
+const { createNotifyNextSigner } = await import('../cloud/parsefunction/notifyNextSigner.js');
+const { default: addAdmin } = await import('../cloud/parsefunction/AddAdmin.js');
+const { default: usersignup } = await import('../cloud/parsefunction/usersignup.js');
+const { default: sendOtpMail } = await import('../cloud/parsefunction/SendMailOTPv1.js');
+const { default: sendmailv3 } = await import('../cloud/parsefunction/sendMailv3.js');
+const { buildLoginUrl } = await import('../cloud/parsefunction/remindDocument.helpers.js');
+const otp = await import('../cloud/parsefunction/otp.js');
+const { default: addUser } = await import('../cloud/parsefunction/addUser.js');
+const { default: contactAfterSave } = await import('../cloud/parsefunction/ContactBookAftersave.js');
+const { default: editContact } = await import('../cloud/parsefunction/editContact.js');
+const { default: linkContactToDoc } = await import('../cloud/parsefunction/linkContactToDoc.js');
+const { default: savecontact } = await import('../cloud/parsefunction/savecontact.js');
+const { default: extUserBeforeSave } = await import('../cloud/parsefunction/ExtUserBeforesave.js');
+const { default: userBeforeSave } = await import('../cloud/parsefunction/UserBeforesave.js');
+
+const EMAIL = 'signer@example.test';
+const START = new Date('2026-12-31T10:00:00Z');
+const later = minutes => new Date(START.getTime() + minutes * 60 * 1000);
+
+class ParseError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+Object.assign(ParseError, {
+  INTERNAL_SERVER_ERROR: 1,
+  OBJECT_NOT_FOUND: 101,
+  INVALID_QUERY: 102,
+  OPERATION_FORBIDDEN: 119,
+  REQUEST_LIMIT_EXCEEDED: 155,
+  INVALID_SESSION_TOKEN: 209,
+  DUPLICATE_VALUE: 137,
+});
+
+const sameValue = (left, right) => (right?.objectId ? left?.objectId === right.objectId : left === right);
+
+// In-memory Parse with just what these functions use.
+function installParse(t, rows = {}) {
+  const previous = globalThis.Parse;
+  const stored = className => (rows[className] ||= []);
+
+  class ParseObject {
+    constructor(className, values = {}) {
+      this.className = className;
+      this.id = values.id;
+      this.values = { ...values };
+    }
+    static extend(className) {
+      return class extends ParseObject { constructor() { super(className === 'User' ? '_User' : className); } };
+    }
+    get(key) { return this.values[key]; }
+    set(key, value) { this.values[key] = value; }
+    unset(key) { delete this.values[key]; }
+    increment(key) { this.pendingIncrement = key; }
+    setACL(acl) { this.acl = acl; }
+    async save(_, options) {
+      assert.ok(options?.useMasterKey || options?.sessionToken);
+      const list = stored(this.className);
+      let row = list.find(item => item.id === this.id);
+      if (!row) {
+        this.id = `${this.className}-${list.length + 1}`;
+        row = { id: this.id };
+        list.push(row);
+      }
+      if (this.pendingIncrement) {
+        const key = this.pendingIncrement;
+        this.pendingIncrement = undefined;
+        row[key] = (row[key] || 0) + 1;
+        this.values[key] = row[key];
+      } else {
+        for (const key of Object.keys(row)) if (!(key in this.values)) delete row[key];
+        Object.assign(row, this.values, { id: this.id });
+      }
+      return this;
+    }
+    async destroy() {
+      const list = stored(this.className);
+      const index = list.findIndex(item => item.id === this.id);
+      if (index === -1) throw new ParseError(ParseError.OBJECT_NOT_FOUND, 'Object not found.');
+      list.splice(index, 1);
+    }
+  }
+
+  class Query {
+    constructor(className) {
+      this.className = typeof className === 'string' ? className : '_User';
+      this.filters = [];
+    }
+    static or(...queries) {
+      const query = new Query(queries[0].className);
+      query.filters.push(row => queries.some(item => item.filters.every(filter => filter(row))));
+      return query;
+    }
+    equalTo(key, value) { this.filters.push(row => sameValue(row[key], value)); return this; }
+    notEqualTo(key, value) { this.filters.push(row => !sameValue(row[key], value)); return this; }
+    containedIn(key, values) { this.filters.push(row => values.includes(row[key])); return this; }
+    ascending() { return this; }
+    include() { return this; }
+    async first(options) {
+      assert.ok(options?.useMasterKey || options?.sessionToken);
+      const row = stored(this.className).find(item => this.filters.every(filter => filter(item)));
+      return row && new ParseObject(this.className, row);
+    }
+  }
+
+  globalThis.Parse = {
+    ACL: class { setReadAccess() {} setWriteAccess() {} setPublicReadAccess() {} setPublicWriteAccess() {} },
+    Error: ParseError,
+    Object: ParseObject,
+    Query,
+    User: class extends ParseObject {
+      constructor() { super('_User'); }
+      signUp(_, options) { return this.save(null, options); }
+      getSessionToken() { return 'session'; }
+    },
+  };
+  t.after(() => { globalThis.Parse = previous; });
+  return rows;
+}
+
+const wrongCode = code => (code === '000000' ? '000001' : '000000');
+const hasCode = code => error => error.code === code;
+
+test('a verification code has six digits, is not stored in clear and works once', async t => {
+  const rows = installParse(t);
+  const code = await otp.issueOtp(EMAIL, { now: () => START });
+
+  assert.match(code, /^\d{6}$/);
+  assert.ok(!JSON.stringify(rows.defaultdata_Otp).includes(code));
+  assert.equal(await otp.consumeOtp(EMAIL, code, { now: () => later(9) }), true);
+  assert.equal(await otp.consumeOtp(EMAIL, code, { now: () => later(9) }), false);
+});
+
+test('a verification code expires', async t => {
+  installParse(t);
+  const code = await otp.issueOtp(EMAIL, { now: () => START });
+  assert.equal(await otp.consumeOtp(EMAIL, code, { now: () => later(10) }), false);
+});
+
+test('a verification code stops working after too many attempts', async t => {
+  installParse(t);
+  const code = await otp.issueOtp(EMAIL, { now: () => START });
+  for (let attempt = 0; attempt < otp.OTP_MAX_ATTEMPTS; attempt += 1) {
+    assert.equal(await otp.consumeOtp(EMAIL, wrongCode(code), { now: () => START }), false);
+  }
+  assert.equal(await otp.consumeOtp(EMAIL, code, { now: () => START }), false);
+});
+
+test('the last allowed attempt still accepts the right code', async t => {
+  installParse(t);
+  const code = await otp.issueOtp(EMAIL, { now: () => START });
+  for (let attempt = 1; attempt < otp.OTP_MAX_ATTEMPTS; attempt += 1) {
+    await otp.consumeOtp(EMAIL, wrongCode(code), { now: () => START });
+  }
+  assert.equal(await otp.consumeOtp(EMAIL, code, { now: () => START }), true);
+});
+
+test('a new code replaces the previous one and requests are limited per hour', async t => {
+  installParse(t);
+  const codes = [];
+  for (let send = 0; send < otp.OTP_MAX_SENDS_PER_WINDOW; send += 1) {
+    codes.push(await otp.issueOtp(EMAIL, { now: () => START }));
+  }
+  await assert.rejects(
+    otp.issueOtp(EMAIL, { now: () => later(59) }),
+    hasCode(ParseError.REQUEST_LIMIT_EXCEEDED)
+  );
+  const latest = codes.at(-1);
+  const older = codes.find(code => code !== latest);
+  assert.equal(await otp.consumeOtp(EMAIL, older, { now: () => START }), false);
+  assert.equal(await otp.consumeOtp(EMAIL, latest, { now: () => START }), true);
+  assert.match(await otp.issueOtp(EMAIL, { now: () => later(61) }), /^\d{6}$/);
+});
+
+test('malformed codes and codes in the old format are rejected', async t => {
+  installParse(t, { defaultdata_Otp: [{ id: 'old', Email: EMAIL, OTP: 1234 }] });
+  for (const input of ['1234', 1234, undefined, { $ne: null }, '12345a']) {
+    assert.equal(await otp.consumeOtp(EMAIL, input), false);
+  }
+});
+
+test('the code is emailed only to addresses with an account and is never logged', async t => {
+  installParse(t, { _User: [{ id: 'user-1', email: EMAIL }] });
+  const mails = [];
+  globalThis.Parse.Cloud = { sendEmail: async mail => { mails.push(mail); } };
+  const log = t.mock.method(console, 'log', () => {});
+
+  assert.equal(await sendOtpMail({ params: { email: 'unknown@example.test' } }), 'Otp send');
+  assert.equal(mails.length, 0);
+  assert.equal(await sendOtpMail({ params: { email: EMAIL } }), 'Otp send');
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].recipient, EMAIL);
+  const [code] = mails[0].text.match(/\b\d{6}\b/);
+  assert.ok(mails[0].html.includes(`>${code}<`));
+  assert.ok(!JSON.stringify(log.mock.calls.map(call => call.arguments)).includes(code));
+  assert.equal(await otp.consumeOtp(EMAIL, code), true);
+});
+
+for (const [role, allowed] of [
+  ['contracts_Guest', true],
+  ['contracts_User', true],
+  ['contracts_OrgAdmin', false],
+  ['contracts_Admin', false],
+]) {
+  test(`signing in with a code: ${role} allowed=${allowed}`, async t => {
+    installParse(t, {
+      _User: [{ id: 'user-1', email: EMAIL }],
+      contracts_Users: [{ id: 'ext-1', UserId: { objectId: 'user-1' }, UserRole: role }],
+    });
+    const session = { objectId: 'user-1', sessionToken: 'session', emailVerified: true };
+    const signIn = createAuthLoginAsMail({ verifyOtp: async () => true, login: async () => session });
+    const result = await signIn({ params: { email: EMAIL, otp: '123456' } });
+    assert.deepEqual(result, allowed ? session : 'user not found!');
+  });
+}
+
+test('signing in with a wrong code never opens a session', async t => {
+  installParse(t, { _User: [{ id: 'user-1', email: EMAIL }] });
+  const signIn = createAuthLoginAsMail({
+    verifyOtp: async () => false,
+    login: async () => assert.fail('must not sign in'),
+  });
+  assert.equal(await signIn({ params: { email: EMAIL, otp: '000000' } }), 'Invalid Otp');
+});
+
+for (const [name, action] of Object.entries({ addAdmin, usersignup })) {
+  test(`${name} needs the master key`, async t => {
+    installParse(t);
+    const request = { params: { userDetails: { email: EMAIL } }, user: { id: 'user-1' } };
+    await assert.rejects(action(request), hasCode(ParseError.OPERATION_FORBIDDEN));
+  });
+}
+
+test('sendmailv3 is not available without a platform account', async t => {
+  installParse(t, {
+    _Session: [{ id: 's', sessionToken: 'guest', user: { id: 'guest-1' } }],
+    contracts_Users: [
+      { id: 'off', UserId: { objectId: 'disabled-1' }, UserRole: 'contracts_User', IsDisabled: true },
+    ],
+  });
+  const params = { recipient: EMAIL, subject: 'x', html: 'x' };
+  await assert.rejects(sendmailv3({ params, headers: {} }), hasCode(209));
+  await assert.rejects(sendmailv3({ params, headers: { sessiontoken: 'other' } }), hasCode(209));
+  await assert.rejects(sendmailv3({ params, headers: { sessiontoken: 'guest' } }), hasCode(119));
+  await assert.rejects(sendmailv3({ params, user: { id: 'disabled-1' } }), hasCode(119));
+});
+
+test('sendmailv3 lets only the server choose attachments', async t => {
+  installParse(t, {
+    contracts_Users: [
+      { id: 'ext', UserId: { objectId: 'owner-1' }, UserRole: 'contracts_User' },
+    ],
+  });
+  for (const extra of [{ url: 'https://example.test/a.pdf' }, { certificatePath: './a.pdf' }]) {
+    const request = { params: { recipient: EMAIL, ...extra }, user: { id: 'owner-1' } };
+    await assert.rejects(sendmailv3(request), hasCode(119));
+  }
+});
+
+const signedBy = id => ({ Activity: 'Signed', UserPtr: { objectId: id } });
+const orderedDocument = overrides => ({
+  id: 'doc-1',
+  objectId: 'doc-1',
+  SendinOrder: true,
+  ExpiryDate: { iso: '2027-01-15T00:00:00Z' },
+  AuditTrail: [signedBy('contact-1')],
+  Placeholders: [
+    { Role: 'prefill' },
+    { Role: 'one', signerObjId: 'contact-1' },
+    { Role: 'two', signerObjId: 'contact-2' },
+  ],
+  ...overrides,
+});
+
+function nextSigner(t, document) {
+  installParse(t, { contracts_Document: [document] });
+  const calls = [];
+  const notify = createNotifyNextSigner({
+    now: () => START,
+    remind: async request => {
+      calls.push(request);
+      return { status: 'success', objectId: 'doc-1', sent: 1 };
+    },
+  });
+  return { calls, notify: params => notify({ params, headers: {} }) };
+}
+
+test('a signer who has finished gets the next one notified', async t => {
+  const { calls, notify } = nextSigner(t, orderedDocument());
+  const params = { docId: 'doc-1', contactId: 'contact-1', recipient: 'x@example.test', html: 'x' };
+  assert.deepEqual(await notify(params), { status: 'success' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].master, true);
+  assert.deepEqual(Object.keys(calls[0].params), ['documentId', 'publicUrl', 'idempotencyKey']);
+});
+
+test('nobody is notified for a signer who has not signed or an unknown document', async t => {
+  const { calls, notify } = nextSigner(t, orderedDocument());
+  await assert.rejects(notify({ docId: 'doc-1', contactId: 'contact-2' }), hasCode(119));
+  await assert.rejects(notify({ docId: 'doc-9', contactId: 'contact-1' }), hasCode(101));
+  await assert.rejects(notify({ docId: 'doc-1' }), hasCode(102));
+  assert.equal(calls.length, 0);
+});
+
+for (const [name, overrides] of Object.entries({
+  'is not signed in order': { SendinOrder: false },
+  'is completed': { IsCompleted: true },
+  'was declined': { IsDeclined: true },
+  'has expired': { ExpiryDate: { iso: '2026-12-30T00:00:00Z' } },
+  'has nobody left': { AuditTrail: [signedBy('contact-1'), signedBy('contact-2')] },
+})) {
+  test(`nobody is notified when the document ${name}`, async t => {
+    const { calls, notify } = nextSigner(t, orderedDocument(overrides));
+    assert.deepEqual(await notify({ docId: 'doc-1', contactId: 'contact-1' }), { status: 'skipped' });
+    assert.equal(calls.length, 0);
+  });
+}
+
+test('buildLoginUrl keeps the format read by the sign-in page', () => {
+  const url = buildLoginUrl('https://sign.example.test/api/app', 'doc-1', {
+    email: EMAIL,
+    signerObjId: 'contact-2',
+  });
+  const encoded = url.replace('https://sign.example.test/login/', '');
+  assert.equal(Buffer.from(encoded, 'base64').toString(), `doc-1/${EMAIL}/contact-2`);
+});
+
+const pointer = (className, objectId) => ({ __type: 'Pointer', className, objectId });
+
+for (const [name, createSigner] of [
+  ['savecontact', user => savecontact({ params: { name: 'Signer', email: EMAIL }, user })],
+  [
+    'editcontact',
+    user => editContact({ params: { contactId: 'c-0', name: 'Signer', email: EMAIL, tenantId: 't-1' }, user }),
+  ],
+  ['linkcontacttodoc', () => linkContactToDoc({ params: { docId: 'doc-1', name: 'Signer', email: EMAIL } })],
+  [
+    'imported contact',
+    () => {
+      const contact = new globalThis.Parse.Object('contracts_Contactbook', { Name: 'Signer', Email: EMAIL });
+      contact.getACL = () => undefined;
+      return contactAfterSave({ object: contact });
+    },
+  ],
+]) {
+  test(`signer created from ${name} gets a password nobody knows`, async t => {
+    const rows = installParse(t, {
+      contracts_Contactbook: [{ id: 'c-0' }],
+      contracts_Document: [{ id: 'doc-1', Placeholders: [{ email: EMAIL }], CreatedBy: pointer('_User', 'owner') }],
+    });
+    globalThis.Parse.Object.prototype.getACL = () => new globalThis.Parse.ACL();
+    globalThis.Parse.Object.prototype.toJSON = function toJSON() { return { ...this.values, objectId: this.id }; };
+    globalThis.Parse.Query.prototype.get = function get(id, options) { return this.equalTo('id', id).first(options); };
+    const log = t.mock.method(console, 'log', () => {});
+
+    const result = await createSigner({ id: 'owner', getSessionToken: () => 'session' });
+
+    const [account] = rows._User;
+    assert.equal(account.email, EMAIL);
+    assert.equal(account.username, EMAIL);
+    assert.ok(account.password.length >= 40);
+    assert.ok(!JSON.stringify(result ?? null).includes(account.password));
+    assert.ok(!JSON.stringify(log.mock.calls.map(call => call.arguments)).includes(account.password));
+  });
+}
+
+test('accounts can only be created by the server', t => {
+  installParse(t);
+  assert.throws(() => userBeforeSave({ master: false }), hasCode(ParseError.OPERATION_FORBIDDEN));
+  assert.doesNotThrow(() => userBeforeSave({ master: true }));
+  assert.doesNotThrow(() => userBeforeSave({ master: false, original: {} }));
+});
+
+const TEAM = {
+  contracts_Users: [
+    ['admin', 'contracts_Admin', 't-1'],
+    ['org-admin', 'contracts_OrgAdmin', 't-1'],
+    ['member', 'contracts_User', 't-1'],
+    ['other-admin', 'contracts_Admin', 't-2'],
+    ['disabled-admin', 'contracts_Admin', 't-1', true],
+  ].map(([id, UserRole, tenant, IsDisabled = false]) => ({
+    id: `ext-${id}`,
+    Email: `${id}@example.test`,
+    UserId: pointer('_User', id),
+    TenantId: { ...pointer('partners_Tenant', tenant), id: tenant },
+    UserRole,
+    IsDisabled,
+  })),
+};
+
+for (const [title, { user, target = 'member', changes, master = false, created = false }, allowed] of [
+  ['anonymous creation', { changes: ['UserRole'], created: true }, false],
+  ['creation with a session', { user: 'member', changes: ['Name'], created: true }, false],
+  ['creation by an administrator session', { user: 'admin', changes: ['Name'], created: true }, false],
+  ['creation by the server', { changes: ['UserRole'], created: true, master: true }, true],
+  ['tour flags without a session', { changes: ['TourStatus'] }, true],
+  ['role without a session', { changes: ['UserRole'] }, false],
+  ['tour flags and role without a session', { changes: ['TourStatus', 'UserRole'] }, false],
+  ['own profile', { user: 'member', changes: ['Name', 'Phone', 'JobTitle', 'Company', 'Language'] }, true],
+  ['own role', { user: 'member', changes: ['UserRole'] }, false],
+  ['own permissions', { user: 'member', changes: ['ACL'] }, false],
+  ['own link to an account', { user: 'member', changes: ['UserId'] }, false],
+  ['own tenant', { user: 'member', changes: ['TenantId'] }, false],
+  ['profile of someone else', { user: 'member', target: 'admin', changes: ['Name'] }, false],
+  ['disabling a member as administrator', { user: 'admin', changes: ['IsDisabled'] }, true],
+  ['disabling a member as organisation administrator', { user: 'org-admin', changes: ['IsDisabled'] }, true],
+  ['disabling the administrator as organisation administrator', { user: 'org-admin', target: 'admin', changes: ['IsDisabled'] }, false],
+  ['disabling a member as another member', { user: 'member', target: 'org-admin', changes: ['IsDisabled'] }, false],
+  ['disabling a member from another tenant', { user: 'other-admin', changes: ['IsDisabled'] }, false],
+  ['disabling a member as a disabled administrator', { user: 'disabled-admin', changes: ['IsDisabled'] }, false],
+  ['changing a role as administrator', { user: 'admin', changes: ['UserRole'] }, false],
+]) {
+  test(`platform account: ${title} allowed=${allowed}`, async t => {
+    installParse(t, structuredClone(TEAM));
+    const row = TEAM.contracts_Users.find(item => item.id === `ext-${target}`);
+    const values = { ...row, UserId: { id: target } };
+    const outcome = extUserBeforeSave({
+      master,
+      user: user && { id: user },
+      object: { dirtyKeys: () => changes },
+      original: created ? undefined : { get: key => values[key] },
+    });
+    if (allowed) await outcome;
+    else await assert.rejects(outcome, hasCode(ParseError.OPERATION_FORBIDDEN));
+  });
+}
+
+const newMember = values => ({
+  name: 'New',
+  email: 'new@example.test',
+  password: 'Chosen-1',
+  organization: { objectId: 'org-1', company: 'Company' },
+  team: 'team-1',
+  tenantId: 't-1',
+  role: 'User',
+  ...values,
+});
+
+for (const [title, user, values, allowed] of [
+  ['an administrator', 'admin', {}, true],
+  ['an organisation administrator', 'org-admin', { role: 'OrgAdmin' }, true],
+  ['a member', 'member', {}, false],
+  ['a signer', 'guest', {}, false],
+  ['a disabled administrator', 'disabled-admin', {}, false],
+  ['an administrator of another tenant', 'other-admin', {}, false],
+  ['an administrator, as main administrator', 'admin', { role: 'Admin' }, false],
+]) {
+  test(`team members can be added by ${title}: allowed=${allowed}`, async t => {
+    const rows = installParse(t, structuredClone(TEAM));
+    const outcome = addUser({ user: { id: user }, params: newMember(values) });
+    if (allowed) await outcome;
+    else await assert.rejects(outcome, hasCode(ParseError.OPERATION_FORBIDDEN));
+    assert.equal(rows.contracts_Users.length, TEAM.contracts_Users.length + (allowed ? 1 : 0));
+    assert.equal(rows._User?.length || 0, allowed ? 1 : 0);
+  });
+}

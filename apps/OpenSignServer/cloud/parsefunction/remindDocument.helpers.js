@@ -25,6 +25,15 @@ export function buildSigningUrl(publicUrl, documentId, signer) {
   return `${hostUrl}/login/${encoded}`;
 }
 
+// Link through the sign-in page, which also covers documents that ask for a code.
+export function buildLoginUrl(publicUrl, documentId, signer) {
+  if (!signer?.email) {
+    throw new Error('Signer email is required');
+  }
+  const path = [documentId, signer.email, signer.signerObjId].filter(Boolean).join('/');
+  return `${normalizePublicUrl(publicUrl)}/login/${Buffer.from(path).toString('base64')}`;
+}
+
 export function isSignerAlreadySigned(auditTrail, signer) {
   const objectId = value => value?.objectId || value?.id || value?.toJSON?.()?.objectId;
   const email = value =>

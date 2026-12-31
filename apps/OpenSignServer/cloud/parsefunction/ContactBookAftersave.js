@@ -1,3 +1,5 @@
+import { createGuestUser } from './guestUser.js';
+
 async function ContactbookAftersave(request) {
   /* In beforesave or aftersave if you want to check if an object is being inserted or updated 
     you can check as follows */
@@ -43,21 +45,12 @@ async function ContactbookAftersave(request) {
           await object.save(null, { useMasterKey: true });
       } else {
           try {
-            const _users = Parse.Object.extend('User');
-            const _user = new _users();
-            _user.set('name', Name);
-            _user.set('username', Email);
-            _user.set('email', Email);
-            _user.set('password', Email);
-            if (Email) {
-              _user.set('phone', Phone);
-            }
-            const user = await _user.save();
+            const user = await createGuestUser({ name: Name, email: Email, phone: Phone });
             if (user) {
               object.set('UserId', user);
               const acl = object.getACL() || new Parse.ACL();
-              acl.setReadAccess(user.id, true);
-              acl.setWriteAccess(user.id, true);
+              acl.setReadAccess(user.objectId, true);
+              acl.setWriteAccess(user.objectId, true);
               object.setACL(acl);
               await object.save(null, { useMasterKey: true });
             }

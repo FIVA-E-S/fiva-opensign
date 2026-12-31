@@ -13,6 +13,8 @@ import getReport from './parsefunction/getReport.js';
 import TemplateAfterSave from './parsefunction/TemplateAfterSave.js';
 import GetTemplate from './parsefunction/GetTemplate.js';
 import DocumentBeforesave from './parsefunction/DocumentBeforesave.js';
+import UserBeforesave from './parsefunction/UserBeforesave.js';
+import ExtUserBeforesave from './parsefunction/ExtUserBeforesave.js';
 import TemplateBeforeSave from './parsefunction/TemplateBeforesave.js';
 import DocumentBeforeFind from './parsefunction/DocumentAfterFind.js';
 import TemplateAfterFind from './parsefunction/TemplateAfterFind.js';
@@ -64,6 +66,7 @@ import updateEmailTemplates from './parsefunction/updateEmailTemplates.js';
 import updateUserProfile from './parsefunction/updateUserProfile.js';
 import triggerEvent from './parsefunction/triggerEvent.js';
 import remindDocument from './parsefunction/remindDocument.js';
+import notifyNextSigner from './parsefunction/notifyNextSigner.js';
 import { startWebhookOutboxWorker } from './parsefunction/webhookOutbox.js';
 
 // This afterSave function triggers after an object is added or updated in the specified class, allowing for post-processing logic.
@@ -75,6 +78,8 @@ Parse.Cloud.afterSave('contracts_Teams', TeamsAftersave);
 // This beforeSave function triggers before an object is added or updated in the specified class, allowing for validation or modification.
 Parse.Cloud.beforeSave('contracts_Document', DocumentBeforesave);
 Parse.Cloud.beforeSave('contracts_Template', TemplateBeforeSave);
+Parse.Cloud.beforeSave(Parse.User, UserBeforesave);
+Parse.Cloud.beforeSave('contracts_Users', ExtUserBeforesave);
 
 // This afterFind function triggers after a query retrieves objects from the specified class, allowing for post-processing of the results.
 Parse.Cloud.afterFind(Parse.User, UserAfterFind);
@@ -138,6 +143,7 @@ Parse.Cloud.define('getdefaultsignature', getSignature);
 Parse.Cloud.define('updateemailtemplates', updateEmailTemplates);
 Parse.Cloud.define('triggerevent', triggerEvent);
 Parse.Cloud.define('remindDocument', remindDocument);
+Parse.Cloud.define('notifynextsigner', notifyNextSigner);
 import createDocument from './parsefunction/createDocument.js';
 Parse.Cloud.define('createDocument', createDocument);
 Parse.Cloud.define('updateuserprofile', updateUserProfile);

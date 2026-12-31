@@ -1,19 +1,13 @@
+import { consumeOtp } from './otp.js';
+
 export default async function VerifyEmail(request) {
   try {
     if (!request?.user) {
       throw new Parse.Error(Parse.Error.INVALID_SESSION_TOKEN, 'User is not authenticated.');
     } else {
-      let otpN = request.params.otp;
-      let otp = parseInt(otpN);
-      let email = request.params.email;
+      const { otp, email } = request.params;
 
-      //checking otp is correct or not which already save in defaultdata_Otp class
-      const checkOtp = new Parse.Query('defaultdata_Otp');
-      checkOtp.equalTo('Email', email);
-      checkOtp.equalTo('OTP', otp);
-
-      const res = await checkOtp.first({ useMasterKey: true });
-      if (res) {
+      if (await consumeOtp(email, otp)) {
         // Fetch the user by their objectId
         const isEmailVerified = request?.user?.get('emailVerified');
         if (isEmailVerified) {
