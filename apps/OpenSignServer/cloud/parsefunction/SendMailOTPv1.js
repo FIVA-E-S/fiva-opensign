@@ -1,5 +1,5 @@
 import { appName, smtpenable, updateMailCount } from '../../Utils.js';
-import { issueOtp, OTP_TTL_MINUTES } from './otp.js';
+import { callerAddress, issueOtp, OTP_TTL_MINUTES } from './otp.js';
 
 async function getDocument(docId) {
   try {
@@ -33,7 +33,7 @@ async function sendMailOTPv1(request) {
   try {
     if (!(await hasAccount(email))) return 'Otp send';
 
-    const code = await issueOtp(email, { tenantId: TenantId });
+    const code = await issueOtp(email, { tenantId: TenantId, address: callerAddress(request) });
     const mailsender = smtpenable ? process.env.SMTP_USER_EMAIL : process.env.MAILGUN_SENDER;
     await Parse.Cloud.sendEmail({
       sender: appName + ' <' + mailsender + '>',

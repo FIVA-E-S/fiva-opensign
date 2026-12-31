@@ -38,7 +38,6 @@ const TITLE_MAP = {
   "/debugpdf": "Debug Pdf",
   "/forgetpassword": "forgot-password",
   "/success": "success",
-  "/addadmin": "add-admin",
   "/upgrade-2.1": "add-admin",
   "/draftDocument": "New Document",
   "/login/:base64url": "Request Signatures",

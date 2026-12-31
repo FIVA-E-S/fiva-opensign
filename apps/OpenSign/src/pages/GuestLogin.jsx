@@ -144,7 +144,11 @@ function GuestLogin() {
         setEnterOtp(true);
       }
     } catch (error) {
-      alert(t("something-went-wrong-mssg"));
+      alert(
+        error?.code === Parse.Error.REQUEST_LIMIT_EXCEEDED
+          ? t("otp-limit-alert")
+          : t("something-went-wrong-mssg")
+      );
       setLoading(false);
     }
   };

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { cloudServerUrl, mailTemplate, replaceMailVaribles, serverAppId } from '../../Utils.js';
+import { requirePlatformUser } from './requestAccess.js';
 const serverUrl = cloudServerUrl; //process.env.SERVER_URL;
 const appId = serverAppId;
 const masterKey = process.env.MASTER_KEY;
@@ -247,6 +248,7 @@ export default async function createBatchDocs(request) {
   };
   try {
     if (request?.user) {
+      await requirePlatformUser(request);
       return await batchQuery(request.user.id, Documents, Ip, parseConfig, type, publicUrl);
     } else {
       throw new Parse.Error(Parse.Error.INVALID_SESSION_TOKEN, 'User is not authenticated.');

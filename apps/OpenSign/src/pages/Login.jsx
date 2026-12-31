@@ -76,10 +76,6 @@ function Login() {
     const app = await getAppLogo();
     if (app?.error === "invalid_json") {
       setErrMsg(t("server-down", { appName: appName }));
-    } else if (
-      app?.user === "not_exist"
-    ) {
-      navigate("/addadmin");
     }
     if (app?.logo) {
       setImage(app?.logo);
@@ -298,7 +294,15 @@ function Login() {
             timezone: usertimezone
           }
         };
-        const userSignUp = await Parse.Cloud.run("usersignup", params);
+        let userSignUp;
+        try {
+          userSignUp = await Parse.Cloud.run("usersignup", params);
+        } catch (error) {
+          console.error("Error while completing the account", error);
+          showToast("danger", t("do-not-access-contact-admin"));
+          logOutUser();
+          return;
+        }
         if (userSignUp && userSignUp.sessionToken) {
           const LocalUserDetails = {
             name: userInformation.name,

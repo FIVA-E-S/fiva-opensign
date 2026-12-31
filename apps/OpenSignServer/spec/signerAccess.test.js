@@ -19,6 +19,7 @@ const { buildLoginUrl } = await import('../cloud/parsefunction/remindDocument.he
 const otp = await import('../cloud/parsefunction/otp.js');
 const { default: addUser } = await import('../cloud/parsefunction/addUser.js');
 const { default: contactAfterSave } = await import('../cloud/parsefunction/ContactBookAftersave.js');
+const { default: createBatchDocs } = await import('../cloud/parsefunction/createBatchDocs.js');
 const { default: editContact } = await import('../cloud/parsefunction/editContact.js');
 const { default: linkContactToDoc } = await import('../cloud/parsefunction/linkContactToDoc.js');
 const { default: savecontact } = await import('../cloud/parsefunction/savecontact.js');
@@ -172,7 +173,7 @@ test('a new code replaces the previous one and requests are limited per hour', a
   installParse(t);
   const codes = [];
   for (let send = 0; send < otp.OTP_MAX_SENDS_PER_WINDOW; send += 1) {
-    codes.push(await otp.issueOtp(EMAIL, { now: () => START }));
+    codes.push(await otp.issueOtp(EMAIL, { address: `192.0.2.${send % 3}`, now: () => START }));
   }
   await assert.rejects(
     otp.issueOtp(EMAIL, { now: () => later(59) }),
@@ -482,4 +483,37 @@ test('the password script also runs from a folder of symbolic links', () => {
   } finally {
     rmSync(folder, { recursive: true });
   }
+});
+
+test('one caller cannot use up the codes of a signer', async t => {
+  installParse(t);
+  const other = { address: '192.0.2.1', now: () => START };
+  for (let send = 0; send < otp.OTP_MAX_SENDS_PER_ADDRESS; send += 1) {
+    await otp.issueOtp(EMAIL, other);
+  }
+  await assert.rejects(otp.issueOtp(EMAIL, other), { code: ParseError.REQUEST_LIMIT_EXCEEDED });
+
+  const code = await otp.issueOtp(EMAIL, { address: '192.0.2.2', now: () => START });
+  assert.equal(await otp.consumeOtp(EMAIL, code, { now: () => START }), true);
+});
+
+test('the caller is the address added by the load balancer', () => {
+  const headers = { 'x-forwarded-for': '203.0.113.9, 192.0.2.7' };
+  assert.equal(otp.callerAddress({ headers, ip: '10.0.0.1' }), '192.0.2.7');
+  assert.equal(otp.callerAddress({ headers: {}, ip: '10.0.0.1' }), '10.0.0.1');
+});
+
+test('quick send needs an active platform account', async t => {
+  const account = {
+    id: 'account',
+    UserId: { __type: 'Pointer', className: '_User', objectId: 'user' },
+    UserRole: 'contracts_User',
+    IsDisabled: true,
+  };
+  installParse(t, { contracts_Users: [account] });
+  const request = { user: { id: 'user' }, headers: {}, params: { Documents: '[]' } };
+
+  await assert.rejects(createBatchDocs(request), { code: ParseError.OPERATION_FORBIDDEN });
+  account.IsDisabled = false;
+  assert.equal(await createBatchDocs(request), undefined);
 });
