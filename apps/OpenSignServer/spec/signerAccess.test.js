@@ -22,10 +22,14 @@ const { buildLoginUrl } = await import('../cloud/parsefunction/remindDocument.he
 const otp = await import('../cloud/parsefunction/otp.js');
 const { default: addUser } = await import('../cloud/parsefunction/addUser.js');
 const { default: contactAfterSave } = await import('../cloud/parsefunction/ContactBookAftersave.js');
+const { default: createBatchContact } = await import(
+  '../cloud/parsefunction/createBatchContact.js'
+);
 const { default: createBatchDocs } = await import('../cloud/parsefunction/createBatchDocs.js');
 const { default: declineDocument } = await import('../cloud/parsefunction/declinedocument.js');
 const { default: editContact } = await import('../cloud/parsefunction/editContact.js');
 const { default: linkContactToDoc } = await import('../cloud/parsefunction/linkContactToDoc.js');
+const { default: triggerEvent } = await import('../cloud/parsefunction/triggerEvent.js');
 const { default: signPdf } = await import('../cloud/parsefunction/pdf/PDF.js');
 const { default: savecontact } = await import('../cloud/parsefunction/savecontact.js');
 const { default: extUserBeforeSave } = await import('../cloud/parsefunction/ExtUserBeforesave.js');
@@ -116,6 +120,7 @@ function installParse(t, rows = {}) {
     containedIn(key, values) { this.filters.push(row => values.includes(row[key])); return this; }
     ascending() { return this; }
     include() { return this; }
+    select() { return this; }
     get(id, options) { return this.equalTo('id', id).first(options); }
     async first(options) {
       assert.ok(options?.useMasterKey || options?.sessionToken);
@@ -545,10 +550,12 @@ function mockRequests(t, answer) {
   const calls = [];
   const sessions = [];
   calls.sessions = sessions;
+  calls.bodies = [];
   const previous = axios.defaults.adapter;
   axios.defaults.adapter = async config => {
     calls.push(config.url);
     sessions.push(config.headers['X-Parse-Session-Token']);
+    calls.bodies.push(typeof config.data === 'string' ? JSON.parse(config.data) : undefined);
     return { data: answer(config), status: 200, statusText: 'OK', headers: {}, config };
   };
   t.after(() => { axios.defaults.adapter = previous; });
@@ -618,6 +625,13 @@ test('a document with a code is signed only by the person of the session', async
   await assert.rejects(sign('first', 'contact-second'), accepted);
 });
 
+// The webhooks stay queued.
+function withoutDatabase(t) {
+  const client = Symbol.for('fiva.opensign.durableMongoClient');
+  globalThis[client] = Promise.resolve({ db() { throw new Error('offline'); } });
+  t.after(() => { delete globalThis[client]; });
+}
+
 test('a document with a code is declined only by its author or its signers', async t => {
   const document = {
     id: 'doc',
@@ -630,10 +644,7 @@ test('a document with a code is declined only by its author or its signers', asy
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'error', () => {});
   mockRequests(t, () => ({}));
-  // No database here: the webhook stays queued.
-  const client = Symbol.for('fiva.opensign.durableMongoClient');
-  globalThis[client] = Promise.resolve({ db() { throw new Error('offline'); } });
-  t.after(() => { delete globalThis[client]; });
+  withoutDatabase(t);
   const decline = id =>
     declineDocument({ user: { id }, headers: {}, params: { docId: 'doc', userId: 'signer' } });
 
@@ -641,6 +652,7 @@ test('a document with a code is declined only by its author or its signers', asy
   assert.equal(rows.contracts_Document[0].IsDeclined, undefined);
   for (const id of ['signer', 'author']) {
     assert.equal(await decline(id), 'document declined');
+    assert.equal(rows.contracts_Document[0].DeclineBy.objectId, id);
   }
 });
 
@@ -677,4 +689,153 @@ test('the server keeps the address added by the load balancer', async t => {
   assert.equal(await address('203.0.113.9, 192.0.2.7'), '192.0.2.7');
   assert.equal(await address('192.0.2.7'), '192.0.2.7');
   assert.equal(await address(), '127.0.0.1');
+});
+
+test('a declined document names its signer, who is signed in or nobody', async t => {
+  const signers = ['first', 'second'].map(id => ({
+    objectId: `contact-${id}`,
+    UserId: pointer('_User', id),
+  }));
+  const rows = installParse(t, { contracts_Document: [] });
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const calls = mockRequests(t, () => ({}));
+  withoutDatabase(t);
+  const decline = async (user, userId, values = {}) => {
+    const CreatedBy = pointer('_User', 'author');
+    rows.contracts_Document[0] = { id: 'doc', CreatedBy, Signers: signers, ...values };
+    const params = { docId: 'doc', userId };
+    await declineDocument({ user: user && { id: user }, headers: {}, params });
+    const { IsDeclined, DeclineBy } = rows.contracts_Document[0];
+    assert.equal(IsDeclined, true);
+    // A pointer without its id cannot be saved.
+    assert.ok(!DeclineBy || DeclineBy.objectId);
+    return DeclineBy?.objectId;
+  };
+
+  assert.equal(await decline(undefined, 'first'), 'first');
+  assert.equal(await decline('second', 'first'), 'second');
+  assert.equal(await decline('author', 'first'), 'author');
+  assert.equal(await decline('other', 'first'), 'first');
+  assert.equal(await decline(undefined, 'other'), undefined);
+  assert.equal(await decline(undefined, undefined), undefined);
+  assert.equal(await decline(undefined, undefined, { Signers: undefined }), undefined);
+  // The email does not name a signer when nobody is known.
+  calls.bodies.length = 0;
+  await decline(undefined, undefined, {
+    ExtUserPtr: { objectId: 'account', Name: 'Owner', Email: EMAIL },
+    Placeholders: [{ signerPtr: { Name: 'Pending signer' } }],
+  });
+  assert.equal(calls.bodies.length, 1);
+  assert.ok(!calls.bodies[0].html.includes('Pending signer'));
+  await assert.rejects(decline('first', 'first', { IsCompleted: true }), {
+    code: ParseError.OPERATION_FORBIDDEN,
+  });
+  assert.equal(rows.contracts_Document[0].IsDeclined, undefined);
+});
+
+test('only a signer marks a document as viewed', async t => {
+  const rows = installParse(t, { contracts_Document: [] });
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  withoutDatabase(t);
+  const signer = id =>
+    new globalThis.Parse.Object('contracts_Contactbook', { id: `contact-${id}`, UserId: { id } });
+  const view = async (contactId, { user, code = false } = {}) => {
+    const Signers = [signer('first'), signer('second')];
+    rows.contracts_Document[0] = { id: 'doc', IsEnableOTP: code, Signers };
+    const params = { event: 'viewed', contactId, body: { objectId: 'doc' } };
+    await triggerEvent({ user: user && { id: user }, headers: {}, params });
+    return rows.contracts_Document[0].AuditTrail?.map(entry => entry.UserPtr.objectId);
+  };
+
+  assert.deepEqual(await view('contact-first'), ['contact-first']);
+  assert.equal(await view('contact-other'), undefined);
+  assert.deepEqual(await view('contact-first', { user: 'first', code: true }), ['contact-first']);
+  assert.equal(await view('contact-first', { user: 'second', code: true }), undefined);
+  assert.equal(await view('contact-first', { code: true }), undefined);
+});
+
+test('contacts are imported by an active account, also without a company', async t => {
+  const account = { id: 'account', UserId: pointer('_User', 'user'), UserRole: 'contracts_Guest' };
+  installParse(t, { contracts_Users: [account] });
+  t.mock.method(console, 'log', () => {});
+  const calls = mockRequests(t, () => [{ success: {} }, { success: {} }]);
+  const contacts = JSON.stringify([
+    { Name: 'One', Email: EMAIL },
+    { Name: 'Two', Email: EMAIL, TenantId: 'company' },
+  ]);
+  const request = { user: { id: 'user' }, params: { contacts } };
+
+  await assert.rejects(createBatchContact(request), { code: ParseError.OPERATION_FORBIDDEN });
+  assert.equal(calls.length, 0);
+  account.UserRole = 'contracts_User';
+  assert.deepEqual(await createBatchContact(request), { success: 2, failed: 0 });
+  const [first, second] = calls.bodies[0].requests.map(item => item.body);
+  assert.ok(!('TenantId' in first));
+  assert.equal(second.TenantId.objectId, 'company');
+});
+
+test('a document sent with a shared template belongs to who sends it', async t => {
+  installParse(t, {
+    contracts_Users: [
+      { id: 'account', Name: 'Sender', UserId: pointer('_User', 'user'), UserRole: 'contracts_User' },
+    ],
+  });
+  t.mock.method(console, 'log', () => {});
+  const calls = mockRequests(t, ({ url }) =>
+    url === 'batch' ? [{ success: { objectId: 'doc', createdAt: START.toISOString() } }] : {}
+  );
+  const template = {
+    objectId: 'template',
+    Name: 'Contract',
+    CreatedBy: pointer('_User', 'colleague'),
+    ExtUserPtr: { className: 'contracts_Users', objectId: 'other-account', Name: 'Colleague' },
+    Placeholders: [{ email: EMAIL, signerPtr: {} }],
+  };
+  await createBatchDocs({
+    user: { id: 'user', getSessionToken: () => 'session' },
+    headers: { public_url: 'https://sign.example.test' },
+    params: { Documents: JSON.stringify([template]) },
+  });
+
+  const { body } = calls.bodies[0].requests[0];
+  assert.equal(body.CreatedBy.objectId, 'user');
+  assert.equal(body.ExtUserPtr.objectId, 'account');
+  assert.deepEqual(body.ACL, { user: { read: true, write: true } });
+});
+
+test('the final copy is not sent until every signer has signed', async t => {
+  const signers = ['first', 'second'].map(id => ({
+    objectId: id,
+    Name: id,
+    UserId: pointer('_User', id),
+  }));
+  const document = {
+    id: 'doc',
+    objectId: 'doc',
+    Name: 'Contract',
+    Signers: signers,
+    Placeholders: signers.map(signer => ({ signerObjId: signer.objectId })),
+    ExtUserPtr: { objectId: 'account', Name: 'Owner' },
+  };
+  installParse(t, { contracts_Document: [document] });
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  withoutDatabase(t);
+  const previous = process.env.PFX_BASE64;
+  process.env.PFX_BASE64 = 'cGZ4';
+  t.after(() => {
+    if (previous === undefined) delete process.env.PFX_BASE64;
+    else process.env.PFX_BASE64 = previous;
+  });
+  const calls = mockRequests(t, () => ({ url: 'https://files.example.test/signed.pdf' }));
+
+  const pdfFile = Buffer.from('pdf').toString('base64');
+  const params = { docId: 'doc', userId: 'first', pdfFile };
+  const result = await signPdf({ headers: {}, params });
+  assert.equal(result.status, 'success');
+  // Just the upload of the signed file and the update of the document.
+  assert.equal(calls.length, 2);
+  assert.equal(calls.bodies[1].IsCompleted, false);
 });

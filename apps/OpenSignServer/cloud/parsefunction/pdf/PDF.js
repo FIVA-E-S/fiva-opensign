@@ -512,8 +512,13 @@ async function PDF(req) {
           resDoc.get('WebhookUrl')
         );
 
-        _resDoc.SignedUrl = data.imageUrl;
-        await sendMailsaveCertifcate(_resDoc, pfx, isCustomMail, mailProvider, `signed_${name}`);
+        if (updatedDoc.isCompleted) {
+          const { AuditTrail, DocumentHash } = updatedDoc;
+          const doc = { ..._resDoc, SignedUrl: data.imageUrl, AuditTrail, DocumentHash };
+          await sendMailsaveCertifcate(doc, pfx, isCustomMail, mailProvider, `signed_${name}`);
+        } else {
+          unlinkFile(pfxname);
+        }
 
         // The pending callback was persisted atomically with AuditTrail/IsCompleted.
         // A best-effort flush reduces latency; the worker recovers it after a crash.

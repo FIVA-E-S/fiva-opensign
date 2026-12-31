@@ -23,6 +23,8 @@ on:
       - "apps/OpenSignServer/cloud/parsefunction/notifyNextSigner.js"
       - "apps/OpenSignServer/cloud/parsefunction/otp.js"
       - "apps/OpenSignServer/cloud/parsefunction/requestAccess.js"
+      - "apps/OpenSignServer/cloud/parsefunction/createBatchContact.js"
+      - "apps/OpenSignServer/cloud/parsefunction/TemplateBeforesave.js"
       - "apps/OpenSignServer/cloud/parsefunction/AddAdmin.js"
       - "apps/OpenSignServer/cloud/parsefunction/AuthLoginAsMail.js"
       - "apps/OpenSignServer/cloud/parsefunction/ContactBookAftersave.js"
@@ -91,6 +93,8 @@ jobs:
           ./cloud/parsefunction/notifyNextSigner.js
           ./cloud/parsefunction/otp.js
           ./cloud/parsefunction/requestAccess.js
+          ./cloud/parsefunction/createBatchContact.js
+          ./cloud/parsefunction/TemplateBeforesave.js
           ./scripts/rotateGuestPasswords.js
           ./index.js
           ./migrationdb/index.js

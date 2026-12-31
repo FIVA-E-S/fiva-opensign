@@ -5,6 +5,7 @@ import Parse from 'parse/node.js';
 
 import ContactBookBeforesave from '../cloud/parsefunction/ContactBookBeforesave.js';
 import DocumentBeforesave from '../cloud/parsefunction/DocumentBeforesave.js';
+import TemplateBeforesave from '../cloud/parsefunction/TemplateBeforesave.js';
 import UserBeforesave from '../cloud/parsefunction/UserBeforesave.js';
 
 // The real Parse objects, with the active account that the query finds.
@@ -22,13 +23,11 @@ function useParse(t, account) {
 const platformAccount = role => ({ get: key => (key === 'UserRole' ? role : undefined) });
 const member = platformAccount('contracts_User');
 const author = { id: 'author' };
-const stored = () =>
-  Parse.Object.fromJSON({
-    className: 'contracts_Document',
-    objectId: 'doc',
-    CreatedBy: { __type: 'Pointer', className: '_User', objectId: author.id },
-  });
-const created = () => new Parse.Object('contracts_Document');
+const user = id => ({ __type: 'Pointer', className: '_User', objectId: id });
+const stored = (className = 'contracts_Document') =>
+  Parse.Object.fromJSON({ className, objectId: 'doc', CreatedBy: user(author.id) });
+const created = (className = 'contracts_Document') =>
+  new Parse.Object(className, { CreatedBy: Parse.User.createWithoutData(author.id) });
 
 for (const [name, object, original] of [
   ['create', created, undefined],
@@ -40,6 +39,10 @@ for (const [name, object, original] of [
     ['FivaWebhookEvents', [{ DeliveryKey: 'one' }]],
     ['FivaInitialDeliveryCompletedAt', new Date()],
     ['WebhookUrl', 'https://hooks.example.test'],
+    ['IsCompleted', false],
+    ['AuditTrail', []],
+    ['CertificateUrl', 'https://files.example.test/c.pdf'],
+    ['DocumentHash', 'hash'],
   ]) {
     test(`only the server sets ${field}: ${name}`, async t => {
       useParse(t, member);
@@ -83,13 +86,53 @@ test('only the author or the server edits a document', async t => {
   const object = stored();
   object.set('Note', 'Changed');
   const original = stored();
-  const denied = { code: Parse.Error.OPERATION_FORBIDDEN, message: 'Document access denied' };
+  const denied = { code: Parse.Error.OPERATION_FORBIDDEN, message: 'Access denied' };
 
   await assert.rejects(DocumentBeforesave({ user: { id: 'signer' }, original, object }), denied);
   await assert.rejects(DocumentBeforesave({ original, object }), denied);
   await DocumentBeforesave({ user: author, original, object });
   await DocumentBeforesave({ master: true, original, object });
 });
+
+for (const [className, beforeSave] of [
+  ['contracts_Document', DocumentBeforesave],
+  ['contracts_Template', TemplateBeforesave],
+]) {
+  test(`the author of a record is who creates it: ${className}`, async t => {
+    t.mock.method(console, 'log', () => {});
+    const denied = { code: Parse.Error.OPERATION_FORBIDDEN, message: 'Access denied' };
+    const object = created(className);
+    const nobody = new Parse.Object(className);
+
+    useParse(t, member);
+    await beforeSave({ user: author, object });
+    await beforeSave({ master: true, object: nobody });
+    await assert.rejects(beforeSave({ user: { id: 'other' }, object }), denied);
+    await assert.rejects(beforeSave({ user: author, object: nobody }), denied);
+    await assert.rejects(beforeSave({ object }), { code: Parse.Error.INVALID_SESSION_TOKEN });
+    useParse(t, platformAccount('contracts_Guest'));
+    await assert.rejects(beforeSave({ user: author, object }), {
+      code: Parse.Error.OPERATION_FORBIDDEN,
+    });
+  });
+
+  test(`only the author edits a record and stays as its author: ${className}`, async t => {
+    useParse(t);
+    const denied = { code: Parse.Error.OPERATION_FORBIDDEN, message: 'Access denied' };
+    const original = stored(className);
+    const renamed = stored(className);
+    renamed.set('Name', 'Other');
+    const given = stored(className);
+    given.set('CreatedBy', Parse.User.createWithoutData('other'));
+
+    await beforeSave({ user: author, original, object: renamed });
+    await beforeSave({ master: true, original, object: given });
+    await assert.rejects(beforeSave({ user: { id: 'other' }, original, object: renamed }), denied);
+    await assert.rejects(beforeSave({ original, object: renamed }), denied);
+    await assert.rejects(beforeSave({ user: author, original, object: given }), denied);
+    await assert.rejects(beforeSave({ user: { id: 'other' }, original, object: given }), denied);
+  });
+}
 
 const contact = () =>
   Parse.Object.fromJSON({

@@ -1,5 +1,5 @@
 import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_NOTE_LENGTH } from '../../Utils.js';
-import { requirePlatformUser } from './requestAccess.js';
+import { requireAuthor } from './requestAccess.js';
 
 const SERVER_FIELDS = [
   'FivaSenderName',
@@ -7,14 +7,17 @@ const SERVER_FIELDS = [
   'FivaWebhookEvents',
   'FivaInitialDeliveryCompletedAt',
   'WebhookUrl',
+  'IsCompleted',
+  'AuditTrail',
+  'CertificateUrl',
+  'DocumentHash',
 ];
 
 // `dirty` is always true for an object that is being created.
 const setsField = ({ original, object }, field) =>
   original ? object.dirty(field) : object.get(field) !== undefined;
 
-// Outside of the server, active accounts create documents and only the author
-// edits them. Signers act through the signing functions.
+// Signers act through the signing functions.
 async function checkAccess(request) {
   const serverField = SERVER_FIELDS.find(field => setsField(request, field));
   if (serverField) {
@@ -23,11 +26,7 @@ async function checkAccess(request) {
       `${serverField} is managed by the server`
     );
   }
-  if (!request.original) {
-    await requirePlatformUser(request);
-  } else if (!request.user || request.user.id !== request.original.get('CreatedBy')?.id) {
-    throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Document access denied');
-  }
+  await requireAuthor(request);
 }
 
 async function DocumentBeforesave(request) {

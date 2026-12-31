@@ -112,6 +112,8 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
     className: '_User',
     objectId: userId,
   });
+  extCls.notEqualTo('IsDisabled', true);
+  extCls.include('TenantId');
   const resExt = await extCls.first({ useMasterKey: true });
   if (resExt) {
     const _resExt = JSON.parse(JSON.stringify(resExt));
@@ -123,7 +125,7 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
         ).filter(signer => Object.keys(signer).length > 0);
         const date = new Date();
         const isoDate = date.toISOString();
-        let Acl = { [x.CreatedBy.objectId]: { read: true, write: true } };
+        let Acl = { [userId]: { read: true, write: true } };
         if (allSigner && allSigner.length > 0) {
           allSigner.forEach(x => {
             if (x?.CreatedBy?.objectId) {
@@ -132,8 +134,8 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
             }
           });
         }
-        let mailBody = x?.ExtUserPtr?.TenantId?.RequestBody || '';
-        let mailSubject = x?.ExtUserPtr?.TenantId?.RequestSubject || '';
+        let mailBody = _resExt.TenantId?.RequestBody || '';
+        let mailSubject = _resExt.TenantId?.RequestSubject || '';
         return {
           method: 'POST',
           path: '/app/classes/contracts_Document',
@@ -142,12 +144,13 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
             URL: x.URL,
             Note: x.Note,
             Description: x.Description,
-            CreatedBy: x.CreatedBy,
+            // The document belongs to who sends it, also with a shared template.
+            CreatedBy: { __type: 'Pointer', className: '_User', objectId: userId },
             SendinOrder: x.SendinOrder || true,
             ExtUserPtr: {
               __type: 'Pointer',
-              className: x.ExtUserPtr.className,
-              objectId: x.ExtUserPtr?.objectId,
+              className: 'contracts_Users',
+              objectId: _resExt.objectId,
             },
             Placeholders: x.Placeholders.map(y =>
               y?.signerPtr?.objectId
@@ -208,6 +211,7 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
         }
         const updateDocuments = {
           ...Documents[0],
+          ExtUserPtr: _resExt,
           objectId: success.objectId,
           createdAt: success.createdAt,
         };

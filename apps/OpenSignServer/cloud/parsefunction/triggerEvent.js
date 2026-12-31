@@ -1,5 +1,4 @@
-import axios from 'axios';
-import { cloudServerUrl, serverAppId } from '../../Utils.js';
+import { resolveRequestUser } from './requestAccess.js';
 import { addDurableWebhookEvent, flushDocumentWebhookEvents } from './webhookOutbox.js';
 
 export default async function triggerEvent(request) {
@@ -7,8 +6,6 @@ export default async function triggerEvent(request) {
   const body = request.params.body;
   const docId = body.objectId;
   const contactId = request.params.contactId;
-  const serverUrl = cloudServerUrl; //process.env.SERVER_URL;
-  const appId = serverAppId;
   try {
     const docQuery = new Parse.Query('contracts_Document');
     docQuery.select([
@@ -18,26 +15,27 @@ export default async function triggerEvent(request) {
       'AuditTrail',
       'WebhookUrl',
       'FivaIdempotencyKey',
+      'Signers',
     ]);
+    docQuery.include('Signers');
     const docRes = await docQuery.get(docId, { useMasterKey: true });
     const _docRes = docRes && docRes?.toJSON();
     const isEnableOTP = docRes?.get('IsEnableOTP') || false;
 
     let userId;
     if (isEnableOTP) {
-      const userRes = await axios.get(serverUrl + '/users/me', {
-        headers: {
-          'X-Parse-Application-Id': appId,
-          'X-Parse-Session-Token': request.headers['sessiontoken'],
-        },
-      });
-      userId = userRes.data && userRes.data.objectId;
+      userId = (await resolveRequestUser(request))?.id;
       if (!userId) {
         return { message: 'User not found!' };
       }
     }
 
     if (event === 'viewed' && contactId) {
+      // Only signers mark a document as viewed; with a code, their own session.
+      const signer = docRes.get('Signers')?.find(x => x?.id === contactId);
+      if (!signer || (isEnableOTP && signer.get('UserId')?.id !== userId)) {
+        return { message: 'User not found!' };
+      }
       const auditTrail = Array.isArray(_docRes.AuditTrail) ? _docRes.AuditTrail : [];
       const isUserExist = auditTrail.some(x => x?.UserPtr?.objectId === contactId && x?.ViewedOn);
       if (!isUserExist) {

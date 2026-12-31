@@ -229,6 +229,10 @@ if (!process.env.TESTING) {
   // Set the Keep-Alive and headers timeout to 100 seconds
   httpServer.keepAliveTimeout = 100000; // in milliseconds
   httpServer.headersTimeout = 100000; // in milliseconds
+  // Log unhandled rejections once the cloud code is loaded.
+  import('./cloud/main.js').then(() => {
+    process.on('unhandledRejection', reason => console.error('Unhandled rejection:', reason));
+  });
   httpServer.listen(port, '0.0.0.0', function () {
     console.log('opensign-server running on port ' + port + '.');
     const isWindows = process.platform === 'win32';

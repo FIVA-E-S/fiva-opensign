@@ -38,6 +38,16 @@ export async function findAdministrator(user, tenantId) {
   return query.first({ useMasterKey: true });
 }
 
+// Outside of the server, active accounts create their own records and only the
+// author edits them.
+export async function requireAuthor(request) {
+  if (!request.original) await requirePlatformUser(request);
+  const isAuthor = record => record.get('CreatedBy')?.id === request.user?.id;
+  if (!request.user || ![request.original || request.object, request.object].every(isAuthor)) {
+    throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Access denied');
+  }
+}
+
 // Resolves the active platform account (not a guest signer) behind a request.
 export async function requirePlatformUser(request) {
   const user = await resolveRequestUser(request);
