@@ -9,7 +9,8 @@
  * Accounts with any role other than signer are never modified. It can be run
  * as many times as needed. It prints totals only, never personal data.
  */
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { MongoClient } from 'mongodb';
 import passwordCrypto from 'parse-server/lib/password.js';
@@ -123,7 +124,8 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// The container runs from a folder of symbolic links to the application.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(err => {
     console.error('rotateGuestPasswords failed:', err.message);
     process.exitCode = 1;

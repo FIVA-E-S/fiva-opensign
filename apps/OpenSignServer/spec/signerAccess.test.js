@@ -1,6 +1,11 @@
 /* eslint-disable no-await-in-loop */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 process.env.MASTER_KEY = 'test-master-key';
 
@@ -462,3 +467,19 @@ for (const [title, user, values, allowed] of [
     assert.equal(rows._User?.length || 0, allowed ? 1 : 0);
   });
 }
+
+test('the password script also runs from a folder of symbolic links', () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'opensign-scripts-'));
+  try {
+    symlinkSync(fileURLToPath(new URL('../scripts', import.meta.url)), path.join(folder, 'scripts'));
+    const { status, stderr } = spawnSync(process.execPath, ['scripts/rotateGuestPasswords.js'], {
+      cwd: folder,
+      env: { PATH: process.env.PATH },
+      encoding: 'utf8',
+    });
+    assert.equal(status, 1);
+    assert.match(stderr, /DATABASE_URI or MONGODB_URI is required/);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
