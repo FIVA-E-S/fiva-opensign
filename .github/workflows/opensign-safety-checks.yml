@@ -17,6 +17,26 @@ on:
       - "apps/OpenSignServer/cloud/parsefunction/declinedocument.js"
       - "apps/OpenSignServer/cloud/parsefunction/createDocument.js"
       - "apps/OpenSignServer/cloud/parsefunction/DocumentBeforesave.js"
+      - "apps/OpenSignServer/cloud/parsefunction/ExtUserBeforesave.js"
+      - "apps/OpenSignServer/cloud/parsefunction/UserBeforesave.js"
+      - "apps/OpenSignServer/cloud/parsefunction/guestUser.js"
+      - "apps/OpenSignServer/cloud/parsefunction/notifyNextSigner.js"
+      - "apps/OpenSignServer/cloud/parsefunction/otp.js"
+      - "apps/OpenSignServer/cloud/parsefunction/requestAccess.js"
+      - "apps/OpenSignServer/cloud/parsefunction/createBatchContact.js"
+      - "apps/OpenSignServer/cloud/parsefunction/TemplateBeforesave.js"
+      - "apps/OpenSignServer/cloud/parsefunction/AddAdmin.js"
+      - "apps/OpenSignServer/cloud/parsefunction/AuthLoginAsMail.js"
+      - "apps/OpenSignServer/cloud/parsefunction/ContactBookAftersave.js"
+      - "apps/OpenSignServer/cloud/parsefunction/SendMailOTPv1.js"
+      - "apps/OpenSignServer/cloud/parsefunction/VerifyEmail.js"
+      - "apps/OpenSignServer/cloud/parsefunction/addUser.js"
+      - "apps/OpenSignServer/cloud/parsefunction/createBatchDocs.js"
+      - "apps/OpenSignServer/cloud/parsefunction/editContact.js"
+      - "apps/OpenSignServer/cloud/parsefunction/linkContactToDoc.js"
+      - "apps/OpenSignServer/cloud/parsefunction/savecontact.js"
+      - "apps/OpenSignServer/cloud/parsefunction/usersignup.js"
+      - "apps/OpenSignServer/scripts/rotateGuestPasswords.js"
       - "apps/OpenSignServer/cloud/main.js"
       - "apps/OpenSignServer/index.js"
       - "apps/OpenSignServer/migrationdb/createOpenSignSafetyIndexes.js"
@@ -33,6 +53,7 @@ on:
       - "apps/OpenSignServer/spec/webhookOutbox.test.js"
       - "apps/OpenSignServer/spec/documentBeforeSave.test.js"
       - "apps/OpenSignServer/spec/mailText.test.js"
+      - "apps/OpenSignServer/spec/signerAccess.test.js"
       - "apps/OpenSign/**"
       - ".github/workflows/opensign-safety-checks.yml"
 
@@ -66,6 +87,15 @@ jobs:
           ./cloud/parsefunction/declinedocument.js
           ./cloud/parsefunction/createDocument.js
           ./cloud/parsefunction/DocumentBeforesave.js
+          ./cloud/parsefunction/ExtUserBeforesave.js
+          ./cloud/parsefunction/UserBeforesave.js
+          ./cloud/parsefunction/guestUser.js
+          ./cloud/parsefunction/notifyNextSigner.js
+          ./cloud/parsefunction/otp.js
+          ./cloud/parsefunction/requestAccess.js
+          ./cloud/parsefunction/createBatchContact.js
+          ./cloud/parsefunction/TemplateBeforesave.js
+          ./scripts/rotateGuestPasswords.js
           ./index.js
           ./migrationdb/index.js
           ./migrationdb/createOpenSignSafetyIndexes.js
@@ -75,6 +105,7 @@ jobs:
           ./spec/webhookOutbox.test.js
           ./spec/documentBeforeSave.test.js
           ./spec/mailText.test.js
+          ./spec/signerAccess.test.js
       - run: node --check cloud/parsefunction/pdf/PDF.js
       - run: >-
           node --test
@@ -84,6 +115,7 @@ jobs:
           spec/webhookOutbox.test.js
           spec/documentBeforeSave.test.js
           spec/mailText.test.js
+          spec/signerAccess.test.js
 
   opensign-client:
     runs-on: ubuntu-latest

@@ -580,6 +580,7 @@
   "enter-pdf-password": "Enter Pdf password",
   "correct-password": "Please provide correct password",
   "decrypting-pdf": " Decrypting pdf please wait...",
+  "otp-limit-alert": "Too many codes requested. Please try again in an hour.",
   "invalid-otp": "Invalid otp",
   "user-not-found": "User not found",
   "enter-otp-alert": "Please enter OTP!",

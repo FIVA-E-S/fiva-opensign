@@ -144,7 +144,11 @@ function GuestLogin() {
         setEnterOtp(true);
       }
     } catch (error) {
-      alert(t("something-went-wrong-mssg"));
+      alert(
+        error?.code === Parse.Error.REQUEST_LIMIT_EXCEEDED
+          ? t("otp-limit-alert")
+          : t("something-went-wrong-mssg")
+      );
       setLoading(false);
     }
   };
@@ -283,7 +287,7 @@ function GuestLogin() {
                   onInput={(e) => e.target.setCustomValidity("")}
                   required
                   type="tel"
-                  pattern="[0-9]{4}"
+                  pattern="[0-9]{6}"
                   className="w-full op-input op-input-bordered op-input-sm focus:outline-none hover:border-base-content text-xs"
                   placeholder={t("otp-placeholder")}
                   value={OTP}

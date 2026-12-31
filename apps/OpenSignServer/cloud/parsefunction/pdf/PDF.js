@@ -419,6 +419,11 @@ async function PDF(req) {
       signUser = _resDoc.ExtUserPtr;
     }
 
+    // With a code, the session must be the one of the person who signs.
+    if (IsEnableOTP && signUser?.UserId?.objectId !== req.user.id) {
+      throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Document access denied');
+    }
+
     const username = signUser.Name;
     const userEmail = signUser.Email;
     if (req.params.pdfFile) {
@@ -507,8 +512,13 @@ async function PDF(req) {
           resDoc.get('WebhookUrl')
         );
 
-        _resDoc.SignedUrl = data.imageUrl;
-        await sendMailsaveCertifcate(_resDoc, pfx, isCustomMail, mailProvider, `signed_${name}`);
+        if (updatedDoc.isCompleted) {
+          const { AuditTrail, DocumentHash } = updatedDoc;
+          const doc = { ..._resDoc, SignedUrl: data.imageUrl, AuditTrail, DocumentHash };
+          await sendMailsaveCertifcate(doc, pfx, isCustomMail, mailProvider, `signed_${name}`);
+        } else {
+          unlinkFile(pfxname);
+        }
 
         // The pending callback was persisted atomically with AuditTrail/IsCompleted.
         // A best-effort flush reduces latency; the worker recovers it after a crash.

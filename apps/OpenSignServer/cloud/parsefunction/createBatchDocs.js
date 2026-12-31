@@ -1,7 +1,9 @@
 import axios from 'axios';
 import { cloudServerUrl, mailTemplate, replaceMailVaribles, serverAppId } from '../../Utils.js';
+import { requirePlatformUser } from './requestAccess.js';
 const serverUrl = cloudServerUrl; //process.env.SERVER_URL;
 const appId = serverAppId;
+const masterKey = process.env.MASTER_KEY;
 async function deductcount(docsCount, extUserId) {
   try {
     const extCls = new Parse.Object('contracts_Users');
@@ -35,7 +37,11 @@ async function sendMail(document, publicUrl) {
   for (let i = 0; i < signerMail.length; i++) {
     try {
       let url = `${serverUrl}/functions/sendmailv3`;
-      const headers = { 'Content-Type': 'application/json', 'X-Parse-Application-Id': appId };
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Parse-Application-Id': appId,
+        'X-Parse-Master-Key': masterKey,
+      };
       const objectId = signerMail[i]?.signerObjId;
       const hostUrl = baseUrl.origin;
       let encodeBase64;
@@ -106,6 +112,8 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
     className: '_User',
     objectId: userId,
   });
+  extCls.notEqualTo('IsDisabled', true);
+  extCls.include('TenantId');
   const resExt = await extCls.first({ useMasterKey: true });
   if (resExt) {
     const _resExt = JSON.parse(JSON.stringify(resExt));
@@ -117,7 +125,7 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
         ).filter(signer => Object.keys(signer).length > 0);
         const date = new Date();
         const isoDate = date.toISOString();
-        let Acl = { [x.CreatedBy.objectId]: { read: true, write: true } };
+        let Acl = { [userId]: { read: true, write: true } };
         if (allSigner && allSigner.length > 0) {
           allSigner.forEach(x => {
             if (x?.CreatedBy?.objectId) {
@@ -126,8 +134,8 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
             }
           });
         }
-        let mailBody = x?.ExtUserPtr?.TenantId?.RequestBody || '';
-        let mailSubject = x?.ExtUserPtr?.TenantId?.RequestSubject || '';
+        let mailBody = _resExt.TenantId?.RequestBody || '';
+        let mailSubject = _resExt.TenantId?.RequestSubject || '';
         return {
           method: 'POST',
           path: '/app/classes/contracts_Document',
@@ -136,12 +144,13 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
             URL: x.URL,
             Note: x.Note,
             Description: x.Description,
-            CreatedBy: x.CreatedBy,
+            // The document belongs to who sends it, also with a shared template.
+            CreatedBy: { __type: 'Pointer', className: '_User', objectId: userId },
             SendinOrder: x.SendinOrder || true,
             ExtUserPtr: {
               __type: 'Pointer',
-              className: x.ExtUserPtr.className,
-              objectId: x.ExtUserPtr?.objectId,
+              className: 'contracts_Users',
+              objectId: _resExt.objectId,
             },
             Placeholders: x.Placeholders.map(y =>
               y?.signerPtr?.objectId
@@ -195,19 +204,20 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
       if (requests?.length > 0) {
         const newrequests = [requests?.[0]];
         const response = await axios.post('batch', { requests: newrequests }, parseConfig);
-        // Handle the batch query response
-        // console.log('Batch query response:', response.data);
-        if (response.data && response.data.length > 0) {
-          const document = Documents?.[0];
-          const updateDocuments = {
-            ...document,
-            objectId: response.data[0]?.success?.objectId,
-            createdAt: response.data[0]?.success?.createdAt,
-          };
-          deductcount(response.data.length, resExt.id);
-          sendMail(updateDocuments, publicUrl); //sessionToken
-          return 'success';
+        // The batch answers 200 even when the document could not be created.
+        const { success, error } = response.data?.[0] || {};
+        if (!success?.objectId) {
+          throw new Parse.Error(error?.code || 400, error?.error || 'Something went wrong.');
         }
+        const updateDocuments = {
+          ...Documents[0],
+          ExtUserPtr: _resExt,
+          objectId: success.objectId,
+          createdAt: success.createdAt,
+        };
+        deductcount(response.data.length, resExt.id);
+        sendMail(updateDocuments, publicUrl); //sessionToken
+        return 'success';
       }
     } catch (error) {
       const code = error?.response?.data?.code || error?.response?.status || error?.code || 400;
@@ -225,7 +235,7 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
 }
 export default async function createBatchDocs(request) {
   const strDocuments = request.params.Documents;
-  const sessionToken = request.headers?.sessiontoken;
+  const sessionToken = request.user?.getSessionToken();
   const type = request.headers?.type || 'quicksend';
   const Documents = JSON.parse(strDocuments);
 
@@ -242,6 +252,7 @@ export default async function createBatchDocs(request) {
   };
   try {
     if (request?.user) {
+      await requirePlatformUser(request);
       return await batchQuery(request.user.id, Documents, Ip, parseConfig, type, publicUrl);
     } else {
       throw new Parse.Error(Parse.Error.INVALID_SESSION_TOKEN, 'User is not authenticated.');

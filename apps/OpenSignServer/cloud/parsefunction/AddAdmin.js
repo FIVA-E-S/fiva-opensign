@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { cloudServerUrl, serverAppId } from '../../Utils.js';
+import { requireMasterKey } from './requestAccess.js';
 const serverUrl = cloudServerUrl; //process.env.SERVER_URL;
 const APPID = serverAppId;
 const masterKEY = process.env.MASTER_KEY;
@@ -91,12 +92,13 @@ async function saveUser(userDetails) {
     }
     user.set('name', userDetails.name);
 
-    const res = await user.signUp();
+    const res = await user.signUp(null, { useMasterKey: true });
     // console.log("res ", res);
     return { id: res.id, sessionToken: res.getSessionToken() };
   }
 }
 export default async function AddAdmin(request) {
+  requireMasterKey(request);
   const userDetails = request.params.userDetails;
   const user = await saveUser(userDetails);
 

@@ -1,6 +1,7 @@
 import savecontact from './savecontact.js';
 import { buildSigningUrl, normalizeSenderName } from './remindDocument.helpers.js';
 import remindDocument from './remindDocument.js';
+import { requirePlatformUser } from './requestAccess.js';
 
 const isPrefillPlaceholder = placeholder =>
     String(placeholder?.Role || placeholder?.role || '').toLowerCase() === 'prefill';
@@ -50,6 +51,8 @@ async function createDocumentWithDelivery(request, deliverInitial) {
     if (!templateId) {
         throw new Parse.Error(Parse.Error.INVALID_QUERY, 'Missing templateId');
     }
+
+    if (!request.master) await requirePlatformUser(request);
 
     // 1. Fetch Template (moved up to allow user inference)
     const templateQuery = new Parse.Query('contracts_Template');

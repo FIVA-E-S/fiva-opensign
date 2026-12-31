@@ -7,6 +7,7 @@ import { createTransport } from 'nodemailer';
 import axios from 'axios';
 import { signatureMailHeaders } from './signatureMailHeaders.js';
 import { plainTextBody } from './mailText.js';
+import { requirePlatformUser } from './requestAccess.js';
 
 function buildFromHeader(displayName, email) {
   const name = (displayName || '').trim();
@@ -357,9 +358,20 @@ async function sendMailProvider(req, plan, monthchange) {
   }
 }
 
-async function sendmailv3(req) {
-  const nonCustomMail = await sendMailProvider(req);
-  return nonCustomMail;
+// Delivers a message prepared by the server itself.
+export async function deliverMail(req) {
+  return sendMailProvider(req);
 }
 
-export default sendmailv3;
+// Attachments are read by the server, so only its own calls may choose them.
+const SERVER_ONLY_PARAMS = ['url', 'certificatePath'];
+
+export default async function sendmailv3(req) {
+  if (!req.master) {
+    await requirePlatformUser(req);
+    if (SERVER_ONLY_PARAMS.some(name => req.params[name])) {
+      throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'unauthorized.');
+    }
+  }
+  return deliverMail(req);
+}

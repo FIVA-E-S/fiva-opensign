@@ -1,6 +1,9 @@
 import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_NOTE_LENGTH } from '../../Utils.js';
+import { requireAuthor } from './requestAccess.js';
 
 async function TemplateBeforeSave(request) {
+  if (!request.master) await requireAuthor(request);
+
   if (!request.original) {
     const validations = [
       { field: 'Name', max: MAX_NAME_LENGTH },

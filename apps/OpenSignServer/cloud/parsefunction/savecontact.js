@@ -1,3 +1,5 @@
+import { createGuestUser } from './guestUser.js';
+
 export default async function savecontact(request) {
   const name = request.params.name;
   const phone = request.params.phone;
@@ -38,22 +40,13 @@ export default async function savecontact(request) {
         });
       }
       try {
-        const _users = Parse.Object.extend('User');
-        const _user = new _users();
-        _user.set('name', name);
-        _user.set('username', email);
-        _user.set('email', email);
-        _user.set('password', email);
-        if (phone) {
-          _user.set('phone', phone);
-        }
-        const user = await _user.save();
+        const user = await createGuestUser({ name, email, phone });
         if (user) {
           contactQuery.set('CreatedBy', currentUserPtr);
           contactQuery.set('UserId', user);
           const acl = new Parse.ACL();
-          acl.setReadAccess(user.id, true);
-          acl.setWriteAccess(user.id, true);
+          acl.setReadAccess(user.objectId, true);
+          acl.setWriteAccess(user.objectId, true);
           acl.setReadAccess(currentUser.id, true);
           acl.setWriteAccess(currentUser.id, true);
           contactQuery.setACL(acl);

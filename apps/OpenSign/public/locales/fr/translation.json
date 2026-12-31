@@ -579,6 +579,7 @@
   "enter-pdf-password": "Entrez le mot de passe PDF",
   "correct-password": "Veuillez fournir un mot de passe correct",
   "decrypting-pdf": "Décryptage du pdf, veuillez patienter...",
+  "otp-limit-alert": "Trop de codes demandés. Réessayez dans une heure.",
   "invalid-otp": "OTP invalide",
   "user-not-found": "Utilisateur non trouvé",
   "enter-otp-alert": "Veuillez saisir OTP !",

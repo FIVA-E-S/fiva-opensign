@@ -1,19 +1,36 @@
 import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_NOTE_LENGTH } from '../../Utils.js';
+import { requireAuthor } from './requestAccess.js';
+
+const SERVER_FIELDS = [
+  'FivaSenderName',
+  'FivaIdempotencyKey',
+  'FivaWebhookEvents',
+  'FivaInitialDeliveryCompletedAt',
+  'WebhookUrl',
+  'IsCompleted',
+  'AuditTrail',
+  'CertificateUrl',
+  'DocumentHash',
+];
+
+// `dirty` is always true for an object that is being created.
+const setsField = ({ original, object }, field) =>
+  original ? object.dirty(field) : object.get(field) !== undefined;
+
+// Signers act through the signing functions.
+async function checkAccess(request) {
+  const serverField = SERVER_FIELDS.find(field => setsField(request, field));
+  if (serverField) {
+    throw new Parse.Error(
+      Parse.Error.OPERATION_FORBIDDEN,
+      `${serverField} is managed by the server`
+    );
+  }
+  await requireAuthor(request);
+}
 
 async function DocumentBeforesave(request) {
-  if (!request.master && request.object?.dirty?.('FivaSenderName')) {
-    throw new Parse.Error(
-      Parse.Error.OPERATION_FORBIDDEN,
-      'FivaSenderName is managed by the server'
-    );
-  }
-
-  if (request.original && !request.master && request.object?.dirty?.('FivaIdempotencyKey')) {
-    throw new Parse.Error(
-      Parse.Error.OPERATION_FORBIDDEN,
-      'FivaIdempotencyKey is managed by the server'
-    );
-  }
+  if (!request.master) await checkAccess(request);
 
   if (!request.original) {
     const validations = [

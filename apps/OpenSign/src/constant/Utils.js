@@ -2630,7 +2630,11 @@ export const handleSendOTP = async (email) => {
     };
     await axios.post(url, body, { headers: headers });
   } catch (error) {
-    alert(error.message);
+    alert(
+      error?.response?.data?.code === Parse.Error.REQUEST_LIMIT_EXCEEDED
+        ? i18n.t("otp-limit-alert")
+        : error.message
+    );
   }
 };
 export const fetchUrl = async (url, fileName) => {
