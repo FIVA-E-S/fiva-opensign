@@ -419,6 +419,11 @@ async function PDF(req) {
       signUser = _resDoc.ExtUserPtr;
     }
 
+    // With a code, the session must be the one of the person who signs.
+    if (IsEnableOTP && signUser?.UserId?.objectId !== req.user.id) {
+      throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Document access denied');
+    }
+
     const username = signUser.Name;
     const userEmail = signUser.Email;
     if (req.params.pdfFile) {

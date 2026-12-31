@@ -1,7 +1,11 @@
 import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_NOTE_LENGTH } from '../../Utils.js';
 
+// `dirty` is always true for an object that is being created.
+const setsSenderName = ({ original, object }) =>
+  original ? object?.dirty?.('FivaSenderName') : object?.get('FivaSenderName') !== undefined;
+
 async function DocumentBeforesave(request) {
-  if (!request.master && request.object?.dirty?.('FivaSenderName')) {
+  if (!request.master && setsSenderName(request)) {
     throw new Parse.Error(
       Parse.Error.OPERATION_FORBIDDEN,
       'FivaSenderName is managed by the server'

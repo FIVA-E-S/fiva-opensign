@@ -1,28 +1,36 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import Parse from 'parse/node.js';
+
 import DocumentBeforesave from '../cloud/parsefunction/DocumentBeforesave.js';
 
-for (const original of [undefined, {}]) {
-  test(`a non-master request cannot set the sender brand: update=${Boolean(original)}`, async t => {
-    const previousParse = globalThis.Parse;
-    class ParseError extends Error {
-      constructor(code, message) {
-        super(message);
-        this.code = code;
-      }
-    }
-    ParseError.OPERATION_FORBIDDEN = 119;
-    globalThis.Parse = { Error: ParseError };
-    t.after(() => { globalThis.Parse = previousParse; });
-    await assert.rejects(
-      DocumentBeforesave({
-        master: false,
-        original,
-        object: { dirty: field => field === 'FivaSenderName' },
-      }),
-      error => error.code === 119 && error.message === 'FivaSenderName is managed by the server'
-    );
+function useParse(t) {
+  const previousParse = globalThis.Parse;
+  globalThis.Parse = Parse;
+  t.after(() => { globalThis.Parse = previousParse; });
+}
+
+const stored = () => Parse.Object.fromJSON({ className: 'contracts_Document', objectId: 'doc' });
+const created = () => new Parse.Object('contracts_Document');
+
+for (const [name, object, original] of [
+  ['create', created, undefined],
+  ['update', stored, stored()],
+]) {
+  test(`only the server sets the sender brand: ${name}`, async t => {
+    useParse(t);
+    const branded = object();
+    branded.set('FivaSenderName', 'Brand');
+    const plain = object();
+    plain.set('Name', 'Contract');
+
+    await assert.rejects(DocumentBeforesave({ master: false, original, object: branded }), {
+      code: Parse.Error.OPERATION_FORBIDDEN,
+      message: 'FivaSenderName is managed by the server',
+    });
+    await DocumentBeforesave({ master: true, original, object: branded });
+    await DocumentBeforesave({ master: false, original, object: plain });
   });
 }
 

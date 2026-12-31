@@ -19,6 +19,7 @@ import { appName, cloudServerUrl, serverAppId, smtpenable, smtpsecure, useLocal 
 import { SSOAuth } from './auth/authadapter.js';
 import runDbMigrations from './migrationdb/index.js';
 import { validateSignedLocalUrl } from './cloud/parsefunction/getSignedUrl.js';
+import { callerAddress } from './cloud/parsefunction/otp.js';
 import maintenance_mode_message from 'aws-sdk/lib/maintenance_mode_message.js';
 let fsAdapter;
 maintenance_mode_message.suppress = true;
@@ -169,23 +170,11 @@ app.use(cors());
 app.use(express.json({ limit: '100mb' }));
 app.use(express.urlencoded({ limit: '100mb', extended: true }));
 app.use(function (req, res, next) {
-  req.headers['x-real-ip'] = getUserIP(req);
+  req.headers['x-real-ip'] = callerAddress(req);
   const publicUrl = 'https://' + req?.get('host');
   req.headers['public_url'] = publicUrl;
   next();
 });
-function getUserIP(request) {
-  let forwardedFor = request.headers['x-forwarded-for'];
-  if (forwardedFor) {
-    if (forwardedFor.indexOf(',') > -1) {
-      return forwardedFor.split(',')[0];
-    } else {
-      return forwardedFor;
-    }
-  } else {
-    return request.socket.remoteAddress;
-  }
-}
 
 app.use(async function (req, res, next) {
   const isFilePath = req.path.includes('files') || false;

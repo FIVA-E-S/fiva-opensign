@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import axios from 'axios';
+
 process.env.MASTER_KEY = 'test-master-key';
 
 const { createAuthLoginAsMail } = await import('../cloud/parsefunction/AuthLoginAsMail.js');
@@ -22,6 +24,7 @@ const { default: contactAfterSave } = await import('../cloud/parsefunction/Conta
 const { default: createBatchDocs } = await import('../cloud/parsefunction/createBatchDocs.js');
 const { default: editContact } = await import('../cloud/parsefunction/editContact.js');
 const { default: linkContactToDoc } = await import('../cloud/parsefunction/linkContactToDoc.js');
+const { default: signPdf } = await import('../cloud/parsefunction/pdf/PDF.js');
 const { default: savecontact } = await import('../cloud/parsefunction/savecontact.js');
 const { default: extUserBeforeSave } = await import('../cloud/parsefunction/ExtUserBeforesave.js');
 const { default: userBeforeSave } = await import('../cloud/parsefunction/UserBeforesave.js');
@@ -63,6 +66,7 @@ function installParse(t, rows = {}) {
       return class extends ParseObject { constructor() { super(className === 'User' ? '_User' : className); } };
     }
     get(key) { return this.values[key]; }
+    toJSON() { return { ...this.values, objectId: this.id }; }
     set(key, value) { this.values[key] = value; }
     unset(key) { delete this.values[key]; }
     increment(key) { this.pendingIncrement = key; }
@@ -516,4 +520,90 @@ test('quick send needs an active platform account', async t => {
   await assert.rejects(createBatchDocs(request), { code: ParseError.OPERATION_FORBIDDEN });
   account.IsDisabled = false;
   assert.equal(await createBatchDocs(request), undefined);
+});
+
+test('requests for a code are counted for each caller', async t => {
+  installParse(t, { _User: [{ id: 'user-1', email: EMAIL }] });
+  globalThis.Parse.Cloud = { sendEmail: async () => {} };
+  t.mock.method(console, 'log', () => {});
+  const from = address => ({ params: { email: EMAIL }, headers: { 'x-forwarded-for': address } });
+
+  for (let send = 0; send < otp.OTP_MAX_SENDS_PER_ADDRESS; send += 1) {
+    await sendOtpMail(from('192.0.2.1'));
+  }
+  await assert.rejects(sendOtpMail(from('192.0.2.1')), { code: ParseError.REQUEST_LIMIT_EXCEEDED });
+  assert.equal(await sendOtpMail(from('192.0.2.2')), 'Otp send');
+});
+
+// Answers the HTTP calls that the server makes to itself.
+function mockRequests(t, answer) {
+  const calls = [];
+  const previous = axios.defaults.adapter;
+  axios.defaults.adapter = async config => {
+    calls.push(config.url);
+    return { data: answer(config), status: 200, statusText: 'OK', headers: {}, config };
+  };
+  t.after(() => { axios.defaults.adapter = previous; });
+  return calls;
+}
+
+test('quick send reports a document that could not be created and sends nothing', async t => {
+  installParse(t, {
+    contracts_Users: [
+      { id: 'account', UserId: pointer('_User', 'user'), UserRole: 'contracts_User' },
+    ],
+  });
+  t.mock.method(console, 'log', () => {});
+  let batch = [{ error: { code: 119, error: 'rejected' } }];
+  const calls = mockRequests(t, ({ url }) => (url === 'batch' ? batch : {}));
+  const document = {
+    Name: 'Contract',
+    CreatedBy: pointer('_User', 'user'),
+    ExtUserPtr: { className: 'contracts_Users', objectId: 'account', Name: 'Sender' },
+    Placeholders: [{ email: EMAIL, signerPtr: {} }],
+  };
+  const request = {
+    user: { id: 'user' },
+    headers: { public_url: 'https://sign.example.test' },
+    params: { Documents: JSON.stringify([document]) },
+  };
+
+  await assert.rejects(createBatchDocs(request), { code: 119, message: 'rejected' });
+  assert.deepEqual(calls, ['batch']);
+
+  batch = [{ success: { objectId: 'doc', createdAt: START.toISOString() } }];
+  assert.equal(await createBatchDocs(request), 'success');
+  await new Promise(resolve => { setImmediate(resolve); });
+  assert.equal(calls.filter(url => url.endsWith('/sendmailv3')).length, 1);
+});
+
+test('a document with a code is signed only by the person of the session', async t => {
+  const signer = id => ({ objectId: `contact-${id}`, Name: id, UserId: pointer('_User', id) });
+  const document = {
+    id: 'doc',
+    objectId: 'doc',
+    IsEnableOTP: true,
+    Signers: [signer('first'), signer('second')],
+    ExtUserPtr: { objectId: 'account', Name: 'Owner', UserId: pointer('_User', 'owner') },
+  };
+  installParse(t, { contracts_Document: [document] });
+  t.mock.method(console, 'log', () => {});
+  mockRequests(t, () => ({}));
+  const sign = (user, userId) =>
+    signPdf({ user: user && { id: user }, headers: {}, params: { docId: 'doc', userId } });
+  const denied = { code: ParseError.OPERATION_FORBIDDEN };
+  // The next check after the identity: no file has been sent.
+  const accepted = { message: 'Pdf file not present!' };
+
+  await assert.rejects(sign('first', 'contact-second'), denied);
+  await assert.rejects(sign('first', undefined), denied);
+  await assert.rejects(sign('first', 'contact-unknown'), denied);
+  await assert.rejects(sign(undefined, 'contact-first'), { code: ParseError.INVALID_SESSION_TOKEN });
+  await assert.rejects(sign('first', 'contact-first'), accepted);
+  await assert.rejects(sign('second', 'contact-second'), accepted);
+  await assert.rejects(sign('owner', undefined), accepted);
+
+  document.IsEnableOTP = false;
+  await assert.rejects(sign(undefined, 'contact-first'), accepted);
+  await assert.rejects(sign('first', 'contact-second'), accepted);
 });

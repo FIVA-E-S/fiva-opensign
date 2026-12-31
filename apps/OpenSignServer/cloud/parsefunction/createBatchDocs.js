@@ -201,19 +201,19 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
       if (requests?.length > 0) {
         const newrequests = [requests?.[0]];
         const response = await axios.post('batch', { requests: newrequests }, parseConfig);
-        // Handle the batch query response
-        // console.log('Batch query response:', response.data);
-        if (response.data && response.data.length > 0) {
-          const document = Documents?.[0];
-          const updateDocuments = {
-            ...document,
-            objectId: response.data[0]?.success?.objectId,
-            createdAt: response.data[0]?.success?.createdAt,
-          };
-          deductcount(response.data.length, resExt.id);
-          sendMail(updateDocuments, publicUrl); //sessionToken
-          return 'success';
+        // The batch answers 200 even when the document could not be created.
+        const { success, error } = response.data?.[0] || {};
+        if (!success?.objectId) {
+          throw new Parse.Error(error?.code || 400, error?.error || 'Something went wrong.');
         }
+        const updateDocuments = {
+          ...Documents[0],
+          objectId: success.objectId,
+          createdAt: success.createdAt,
+        };
+        deductcount(response.data.length, resExt.id);
+        sendMail(updateDocuments, publicUrl); //sessionToken
+        return 'success';
       }
     } catch (error) {
       const code = error?.response?.data?.code || error?.response?.status || error?.code || 400;
