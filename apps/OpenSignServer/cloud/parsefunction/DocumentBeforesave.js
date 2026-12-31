@@ -1,32 +1,37 @@
 import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_NOTE_LENGTH } from '../../Utils.js';
+import { requirePlatformUser } from './requestAccess.js';
+
+const SERVER_FIELDS = [
+  'FivaSenderName',
+  'FivaIdempotencyKey',
+  'FivaWebhookEvents',
+  'FivaInitialDeliveryCompletedAt',
+  'WebhookUrl',
+];
 
 // `dirty` is always true for an object that is being created.
-const setsSenderName = ({ original, object }) =>
-  original ? object?.dirty?.('FivaSenderName') : object?.get('FivaSenderName') !== undefined;
+const setsField = ({ original, object }, field) =>
+  original ? object.dirty(field) : object.get(field) !== undefined;
 
-async function DocumentBeforesave(request) {
-  if (!request.master && setsSenderName(request)) {
+// Outside of the server, active accounts create documents and only the author
+// edits them. Signers act through the signing functions.
+async function checkAccess(request) {
+  const serverField = SERVER_FIELDS.find(field => setsField(request, field));
+  if (serverField) {
     throw new Parse.Error(
       Parse.Error.OPERATION_FORBIDDEN,
-      'FivaSenderName is managed by the server'
+      `${serverField} is managed by the server`
     );
   }
-
-  if (request.original && !request.master && request.object?.dirty?.('FivaIdempotencyKey')) {
-    throw new Parse.Error(
-      Parse.Error.OPERATION_FORBIDDEN,
-      'FivaIdempotencyKey is managed by the server'
-    );
-  }
-
-  // Signers act through the signing functions; only the author edits a document.
-  if (
-    request.original &&
-    !request.master &&
-    (!request.user || request.user.id !== request.original.get('CreatedBy')?.id)
-  ) {
+  if (!request.original) {
+    await requirePlatformUser(request);
+  } else if (!request.user || request.user.id !== request.original.get('CreatedBy')?.id) {
     throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Document access denied');
   }
+}
+
+async function DocumentBeforesave(request) {
+  if (!request.master) await checkAccess(request);
 
   if (!request.original) {
     const validations = [

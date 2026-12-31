@@ -38,11 +38,13 @@ export default async function editContact(request) {
       contactQuery.set('Email', email?.toLowerCase()?.replace(/\s/g, ''));
       contactQuery.set('UserRole', 'contracts_Guest');
       contactQuery.set('IsDeleted', false);
-      contactQuery.set('TenantId', {
-        __type: 'Pointer',
-        className: 'partners_Tenant',
-        objectId: tenantId,
-      });
+      if (tenantId) {
+        contactQuery.set('TenantId', {
+          __type: 'Pointer',
+          className: 'partners_Tenant',
+          objectId: tenantId,
+        });
+      }
       try {
         const user = await createGuestUser({
           name,

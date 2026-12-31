@@ -231,7 +231,7 @@ async function batchQuery(userId, Documents, Ip, parseConfig, type, publicUrl) {
 }
 export default async function createBatchDocs(request) {
   const strDocuments = request.params.Documents;
-  const sessionToken = request.headers?.sessiontoken;
+  const sessionToken = request.user?.getSessionToken();
   const type = request.headers?.type || 'quicksend';
   const Documents = JSON.parse(strDocuments);
 

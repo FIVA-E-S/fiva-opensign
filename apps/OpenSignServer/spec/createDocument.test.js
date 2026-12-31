@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import { createCreateDocument } from '../cloud/parsefunction/createDocument.js';
 
+const account = { get: key => (key === 'UserRole' ? 'contracts_User' : undefined) };
+
 for (const master of [true, false]) {
   test(`createDocument persists the sender brand only for trusted calls: master=${master}`, async t => {
     const previousParse = globalThis.Parse;
@@ -12,9 +14,11 @@ for (const master of [true, false]) {
       toJSON: () => ({ Name: 'Annexes', Placeholders: [] }),
     };
     class Query {
+      constructor(className) { this.className = className; }
       equalTo() { return this; }
+      notEqualTo() { return this; }
       include() { return this; }
-      async first() { return template; }
+      async first() { return this.className === 'contracts_Users' ? account : template; }
     }
     class ParseObject {
       constructor() {
@@ -87,11 +91,16 @@ test('createDocument returns the existing document for the same idempotency key'
       return this;
     }
 
+    notEqualTo() {
+      return this;
+    }
+
     include() {
       return this;
     }
 
     async first() {
+      if (this.className === 'contracts_Users') return account;
       if (this.className === 'contracts_Template') return template;
       if (this.className === 'contracts_Document') return existingDocument;
       return null;
@@ -167,11 +176,16 @@ test('createDocument propagates a pending initial delivery failure on replay', a
       return this;
     }
 
+    notEqualTo() {
+      return this;
+    }
+
     include() {
       return this;
     }
 
     async first() {
+      if (this.className === 'contracts_Users') return account;
       return this.className === 'contracts_Template' ? template : existingDocument;
     }
   }
@@ -217,11 +231,16 @@ test('createDocument marks a first-attempt preparation rejection as definitive',
       return this;
     }
 
+    notEqualTo() {
+      return this;
+    }
+
     include() {
       return this;
     }
 
     async first() {
+      if (this.className === 'contracts_Users') return account;
       return this.className === 'contracts_Template' ? template : null;
     }
   }
@@ -271,11 +290,16 @@ test('createDocument keeps a save failure ambiguous after persistence starts', a
       return this;
     }
 
+    notEqualTo() {
+      return this;
+    }
+
     include() {
       return this;
     }
 
     async first() {
+      if (this.className === 'contracts_Users') return account;
       return this.className === 'contracts_Template' ? template : null;
     }
   }
@@ -320,4 +344,33 @@ test('createDocument keeps a save failure ambiguous after persistence starts', a
     }),
     /save response lost/
   );
+});
+
+test('createDocument needs the server key or an active platform account', async t => {
+  const previousParse = globalThis.Parse;
+  const queries = [];
+  class ParseError extends Error {
+    constructor(code, message) {
+      super(message);
+      this.code = code;
+    }
+  }
+  Object.assign(ParseError, { OPERATION_FORBIDDEN: 119, INVALID_SESSION_TOKEN: 209, OBJECT_NOT_FOUND: 101 });
+  class Query {
+    constructor(className) { queries.push(className); }
+    equalTo() { return this; }
+    notEqualTo() { return this; }
+    include() { return this; }
+    async first() { return undefined; }
+  }
+  globalThis.Parse = { Error: ParseError, Query };
+  t.after(() => { globalThis.Parse = previousParse; });
+  const create = createCreateDocument({ deliverInitial: async () => {} });
+  const params = { templateId: 'template-1' };
+
+  await assert.rejects(create({ params, headers: {}, user: { id: 'signer' } }), { code: 119 });
+  await assert.rejects(create({ params, headers: {} }), { code: 209 });
+  assert.ok(!queries.includes('contracts_Template'));
+  await assert.rejects(create({ params, headers: {}, master: true }), { code: 101 });
+  assert.ok(queries.includes('contracts_Template'));
 });

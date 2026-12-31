@@ -1,6 +1,7 @@
 /* eslint-disable no-await-in-loop */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -388,7 +389,8 @@ test('accounts can only be created by the server', t => {
   installParse(t);
   assert.throws(() => userBeforeSave({ master: false }), hasCode(ParseError.OPERATION_FORBIDDEN));
   assert.doesNotThrow(() => userBeforeSave({ master: true }));
-  assert.doesNotThrow(() => userBeforeSave({ master: false, original: {} }));
+  const object = { dirty: field => field === 'name' };
+  assert.doesNotThrow(() => userBeforeSave({ master: false, original: {}, object }));
 });
 
 const TEAM = {
@@ -517,7 +519,8 @@ test('quick send needs an active platform account', async t => {
     IsDisabled: true,
   };
   installParse(t, { contracts_Users: [account] });
-  const request = { user: { id: 'user' }, headers: {}, params: { Documents: '[]' } };
+  const user = { id: 'user', getSessionToken: () => 'session' };
+  const request = { user, headers: {}, params: { Documents: '[]' } };
 
   await assert.rejects(createBatchDocs(request), { code: ParseError.OPERATION_FORBIDDEN });
   account.IsDisabled = false;
@@ -540,9 +543,12 @@ test('requests for a code are counted for each caller', async t => {
 // Answers the HTTP calls that the server makes to itself.
 function mockRequests(t, answer) {
   const calls = [];
+  const sessions = [];
+  calls.sessions = sessions;
   const previous = axios.defaults.adapter;
   axios.defaults.adapter = async config => {
     calls.push(config.url);
+    sessions.push(config.headers['X-Parse-Session-Token']);
     return { data: answer(config), status: 200, statusText: 'OK', headers: {}, config };
   };
   t.after(() => { axios.defaults.adapter = previous; });
@@ -565,13 +571,15 @@ test('quick send reports a document that could not be created and sends nothing'
     Placeholders: [{ email: EMAIL, signerPtr: {} }],
   };
   const request = {
-    user: { id: 'user' },
-    headers: { public_url: 'https://sign.example.test' },
+    user: { id: 'user', getSessionToken: () => 'session-of-user' },
+    headers: { public_url: 'https://sign.example.test', sessiontoken: 'another-session' },
     params: { Documents: JSON.stringify([document]) },
   };
 
   await assert.rejects(createBatchDocs(request), { code: 119, message: 'rejected' });
-  assert.deepEqual(calls, ['batch']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], 'batch');
+  assert.equal(calls.sessions[0], 'session-of-user');
 
   batch = [{ success: { objectId: 'doc', createdAt: START.toISOString() } }];
   assert.equal(await createBatchDocs(request), 'success');
@@ -620,7 +628,12 @@ test('a document with a code is declined only by its author or its signers', asy
   };
   const rows = installParse(t, { contracts_Document: [document] });
   t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
   mockRequests(t, () => ({}));
+  // No database here: the webhook stays queued.
+  const client = Symbol.for('fiva.opensign.durableMongoClient');
+  globalThis[client] = Promise.resolve({ db() { throw new Error('offline'); } });
+  t.after(() => { delete globalThis[client]; });
   const decline = id =>
     declineDocument({ user: { id }, headers: {}, params: { docId: 'doc', userId: 'signer' } });
 
@@ -629,4 +642,39 @@ test('a document with a code is declined only by its author or its signers', asy
   for (const id of ['signer', 'author']) {
     assert.equal(await decline(id), 'document declined');
   }
+});
+
+test('a contact is edited without a company', async t => {
+  const rows = installParse(t, { contracts_Contactbook: [{ id: 'c-0' }] });
+  t.mock.method(console, 'log', () => {});
+  const user = { id: 'owner', getSessionToken: () => 'session' };
+
+  await editContact({ params: { contactId: 'c-0', name: 'Signer', email: EMAIL }, user });
+  const contact = rows.contracts_Contactbook.find(row => row.Email === EMAIL);
+  assert.ok(contact);
+  assert.ok(!('TenantId' in contact));
+});
+
+test('the server keeps the address added by the load balancer', async t => {
+  Object.assign(process.env, {
+    TESTING: 'true',
+    USE_LOCAL: 'true',
+    SERVER_URL: 'https://sign.example.test/api/app',
+  });
+  const { app } = await import('../index.js');
+  app.get('/caller-address', (req, res) => res.json({ address: req.headers['x-real-ip'] }));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = async forwarded => {
+    const headers = { 'x-real-ip': '198.51.100.1' };
+    if (forwarded) headers['x-forwarded-for'] = forwarded;
+    const url = `http://127.0.0.1:${server.address().port}/caller-address`;
+    const { data } = await axios.get(url, { headers });
+    return data.address;
+  };
+
+  assert.equal(await address('203.0.113.9, 192.0.2.7'), '192.0.2.7');
+  assert.equal(await address('192.0.2.7'), '192.0.2.7');
+  assert.equal(await address(), '127.0.0.1');
 });

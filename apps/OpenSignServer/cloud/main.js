@@ -3,6 +3,7 @@ import sendmailv3 from './parsefunction/sendMailv3.js';
 import usersignup from './parsefunction/usersignup.js';
 import DocumentAftersave from './parsefunction/DocumentAftersave.js';
 import ContactbookAftersave from './parsefunction/ContactBookAftersave.js';
+import ContactBookBeforesave from './parsefunction/ContactBookBeforesave.js';
 import sendMailOTPv1 from './parsefunction/SendMailOTPv1.js';
 import AuthLoginAsMail from './parsefunction/AuthLoginAsMail.js';
 import getUserId from './parsefunction/getUserId.js';
@@ -80,6 +81,7 @@ Parse.Cloud.beforeSave('contracts_Document', DocumentBeforesave);
 Parse.Cloud.beforeSave('contracts_Template', TemplateBeforeSave);
 Parse.Cloud.beforeSave(Parse.User, UserBeforesave);
 Parse.Cloud.beforeSave('contracts_Users', ExtUserBeforesave);
+Parse.Cloud.beforeSave('contracts_Contactbook', ContactBookBeforesave);
 
 // This afterFind function triggers after a query retrieves objects from the specified class, allowing for post-processing of the results.
 Parse.Cloud.afterFind(Parse.User, UserAfterFind);
