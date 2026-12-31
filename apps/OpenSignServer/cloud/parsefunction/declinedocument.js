@@ -95,6 +95,10 @@ export default async function declinedocument(request) {
         if (!request?.user) {
           throw new Parse.Error(Parse.Error.INVALID_SESSION_TOKEN, 'User is not authenticated.');
         }
+        const participants = [_doc.CreatedBy, ...(_doc.Signers || []).map(x => x.UserId)];
+        if (!participants.some(x => x?.objectId === request.user.id)) {
+          throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Document access denied');
+        }
         updateDoc.set('IsDeclined', true);
         updateDoc.set('DeclineReason', reason);
         updateDoc.set('DeclineBy', declineBy);

@@ -11,7 +11,13 @@ function useParse(t) {
   t.after(() => { globalThis.Parse = previousParse; });
 }
 
-const stored = () => Parse.Object.fromJSON({ className: 'contracts_Document', objectId: 'doc' });
+const author = { id: 'author' };
+const stored = () =>
+  Parse.Object.fromJSON({
+    className: 'contracts_Document',
+    objectId: 'doc',
+    CreatedBy: { __type: 'Pointer', className: '_User', objectId: author.id },
+  });
 const created = () => new Parse.Object('contracts_Document');
 
 for (const [name, object, original] of [
@@ -30,9 +36,22 @@ for (const [name, object, original] of [
       message: 'FivaSenderName is managed by the server',
     });
     await DocumentBeforesave({ master: true, original, object: branded });
-    await DocumentBeforesave({ master: false, original, object: plain });
+    await DocumentBeforesave({ master: false, user: author, original, object: plain });
   });
 }
+
+test('only the author or the server edits a document', async t => {
+  useParse(t);
+  const object = stored();
+  object.set('Note', 'Changed');
+  const original = stored();
+  const denied = { code: Parse.Error.OPERATION_FORBIDDEN, message: 'Document access denied' };
+
+  await assert.rejects(DocumentBeforesave({ user: { id: 'signer' }, original, object }), denied);
+  await assert.rejects(DocumentBeforesave({ original, object }), denied);
+  await DocumentBeforesave({ user: author, original, object });
+  await DocumentBeforesave({ master: true, original, object });
+});
 
 test('a non-master update cannot replace the Fiva creation correlation key', async t => {
   class ParseError extends Error {

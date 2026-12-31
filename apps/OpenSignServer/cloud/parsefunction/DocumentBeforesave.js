@@ -19,6 +19,15 @@ async function DocumentBeforesave(request) {
     );
   }
 
+  // Signers act through the signing functions; only the author edits a document.
+  if (
+    request.original &&
+    !request.master &&
+    (!request.user || request.user.id !== request.original.get('CreatedBy')?.id)
+  ) {
+    throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Document access denied');
+  }
+
   if (!request.original) {
     const validations = [
       { field: 'Name', max: MAX_NAME_LENGTH },

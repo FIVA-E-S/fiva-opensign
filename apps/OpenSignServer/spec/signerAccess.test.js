@@ -22,6 +22,7 @@ const otp = await import('../cloud/parsefunction/otp.js');
 const { default: addUser } = await import('../cloud/parsefunction/addUser.js');
 const { default: contactAfterSave } = await import('../cloud/parsefunction/ContactBookAftersave.js');
 const { default: createBatchDocs } = await import('../cloud/parsefunction/createBatchDocs.js');
+const { default: declineDocument } = await import('../cloud/parsefunction/declinedocument.js');
 const { default: editContact } = await import('../cloud/parsefunction/editContact.js');
 const { default: linkContactToDoc } = await import('../cloud/parsefunction/linkContactToDoc.js');
 const { default: signPdf } = await import('../cloud/parsefunction/pdf/PDF.js');
@@ -114,6 +115,7 @@ function installParse(t, rows = {}) {
     containedIn(key, values) { this.filters.push(row => values.includes(row[key])); return this; }
     ascending() { return this; }
     include() { return this; }
+    get(id, options) { return this.equalTo('id', id).first(options); }
     async first(options) {
       assert.ok(options?.useMasterKey || options?.sessionToken);
       const row = stored(this.className).find(item => this.filters.every(filter => filter(item)));
@@ -606,4 +608,25 @@ test('a document with a code is signed only by the person of the session', async
   document.IsEnableOTP = false;
   await assert.rejects(sign(undefined, 'contact-first'), accepted);
   await assert.rejects(sign('first', 'contact-second'), accepted);
+});
+
+test('a document with a code is declined only by its author or its signers', async t => {
+  const document = {
+    id: 'doc',
+    objectId: 'doc',
+    IsEnableOTP: true,
+    CreatedBy: pointer('_User', 'author'),
+    Signers: [{ objectId: 'contact', UserId: pointer('_User', 'signer') }],
+  };
+  const rows = installParse(t, { contracts_Document: [document] });
+  t.mock.method(console, 'log', () => {});
+  mockRequests(t, () => ({}));
+  const decline = id =>
+    declineDocument({ user: { id }, headers: {}, params: { docId: 'doc', userId: 'signer' } });
+
+  await assert.rejects(decline('other'), { code: ParseError.OPERATION_FORBIDDEN });
+  assert.equal(rows.contracts_Document[0].IsDeclined, undefined);
+  for (const id of ['signer', 'author']) {
+    assert.equal(await decline(id), 'document declined');
+  }
 });
